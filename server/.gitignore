@@ -1,0 +1,13 @@
+data/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+.streamlit/secrets.toml
+.agents/
+.claude/
+*.db
+*.key
+models/*.pt
