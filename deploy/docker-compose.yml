@@ -1,0 +1,52 @@
+# RoadPulse on one small cloud machine: API (phone app) + website + automatic HTTPS.
+# Put this file, Caddyfile and .env next to the "server" folder, then:   docker compose up -d --build
+services:
+  api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    environment:
+      ROADPULSE_DATA: /data
+      ROADPULSE_WEIGHTS: /models/best.pt
+      ROADPULSE_TZ: "5.5"
+      ROADPULSE_CONF: "0.25"
+      ROADPULSE_MAX_MB: "1500"
+    volumes:
+      - ./data:/data              # database + pin snapshots live here: back this folder up
+      - ./models:/models:ro       # put best.pt here
+    expose:
+      - "8000"
+
+  web:                            # the admin website (optional; the app already lets admins see every trip)
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      ROADPULSE_DATA: /data
+    volumes:
+      - ./data:/data
+    expose:
+      - "8501"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+      WEB_DOMAIN: ${WEB_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+
+volumes:
+  caddy_data:
+  caddy_config:

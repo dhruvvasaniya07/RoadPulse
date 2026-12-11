@@ -401,10 +401,28 @@ def _draw_hud(frame, lines):
 # --------------------------------------------------------------------------
 # Main processing
 # --------------------------------------------------------------------------
+def finish_snapshot(jpg: bytes, dets, snap_filter=None) -> bytes:
+    """Decode the stored frame, blur people/plates, draw the pothole boxes, encode the final snapshot."""
+    if not jpg:
+        return b""
+    img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return b""
+    if snap_filter is not None:
+        try:
+            img = snap_filter(img)
+        except Exception:      # never lose a detection because the blur failed; fall back to a heavy blur
+            img = cv2.GaussianBlur(img, (0, 0), 25)
+    _draw_boxes(img, dets)
+    ok, out = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return out.tobytes() if ok else b""
+
+
 def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None, clock=None,
                   stride=2, cooldown=1.5, min_hits=2, annotate=True, tz_hours=0.0,
-                  max_gap=10.0, progress_cb=None):
-    """Run detection and write all outputs. Returns a result dict."""
+                  max_gap=10.0, progress_cb=None, snap_filter=None):
+    """Run detection and write all outputs. Returns a result dict.
+    snap_filter(frame_bgr) -> frame_bgr is applied to every saved snapshot (privacy blur)."""
     t_wall = time.time()
     out_dir = Path(out_dir)
     (out_dir / "snapshots").mkdir(parents=True, exist_ok=True)
@@ -438,12 +456,10 @@ def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None,
                 cur["t_last"] = t
                 cur["hits"] += 1
                 if best[4] > cur["conf"]:
-                    snap = frame.copy()
-                    _draw_boxes(snap, dets)
-                    ok2, jpg = cv2.imencode(".jpg", snap, [cv2.IMWRITE_JPEG_QUALITY, 88])
+                    ok2, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
                     bw, bh = best[2] - best[0], best[3] - best[1]
                     cur.update(conf=best[4], t_best=t, frame_idx=idx, jpg=jpg.tobytes() if ok2 else b"",
-                               area_pct=100.0 * bw * bh / (W * H))
+                               dets=[tuple(d) for d in dets], area_pct=100.0 * bw * bh / (W * H))
         if writer is not None:
             vis = frame
             _draw_boxes(vis, last_dets)
@@ -470,7 +486,7 @@ def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None,
         gps_t = clock(e["t_best"])
         loc = track.locate(gps_t, max_gap) if track is not None else None
         snap_name = f"snapshots/pothole_{eid:03d}.jpg"
-        (out_dir / snap_name).write_bytes(e.get("jpg", b""))
+        (out_dir / snap_name).write_bytes(finish_snapshot(e.get("jpg", b""), e.get("dets", []), snap_filter))
         events.append(dict(
             id=eid, video_time_s=round(e["t_best"], 2), video_time=fmt_video_time(e["t_best"]),
             gps_time_utc=fmt_utc(gps_t, 0) if track is not None and track.absolute else "",

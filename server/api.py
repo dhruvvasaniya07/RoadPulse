@@ -1,7 +1,14 @@
-"""RoadPulse mobile API: the Android app talks to this. Run:  uvicorn api:app --host 0.0.0.0 --port 8000
+"""RoadPulse mobile API (v2). Run:  uvicorn api:app --host 0.0.0.0 --port 8000
 
-It reuses db.py (users, trips, potholes) and roadpulse_core.py (video + GPS + model), so everything the
-phone uploads shows up in the same Streamlit website (My trips, Review queue, Community map).
+What the Android app does through this API:
+  sign in / register, upload a video (+ GPS file + optional bump file), follow the analysis, list trips,
+  see the community map, delete a trip. Admins can list every user's trips; normal users only see their own.
+
+Privacy / storage rules built in:
+  * the uploaded video is deleted as soon as the analysis finishes (or fails): the server keeps NO video;
+  * the only pictures kept are one snapshot per pothole, with people's heads and vehicle plate areas pixelated;
+  * detections go straight to the community map (no admin approval step); an admin can still reject a bad one
+    on the website.
 """
 from __future__ import annotations
 
@@ -20,8 +27,11 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 import db
+import imu
+import privacy
 import roadpulse_core as rp
 
 WEIGHTS = os.environ.get("ROADPULSE_WEIGHTS", "models/best.pt")
@@ -29,9 +39,13 @@ CONF = float(os.environ.get("ROADPULSE_CONF", "0.25"))
 TZ_HOURS = float(os.environ.get("ROADPULSE_TZ", "5.5"))          # IST, only used for the local_time column
 TOKEN_DAYS = 30
 MAX_UPLOAD_MB = int(os.environ.get("ROADPULSE_MAX_MB", "1500"))
+COMMUNITY_MIN_CONF = float(os.environ.get("ROADPULSE_COMMUNITY_MIN_CONF", "0.30"))
+BLUR = os.environ.get("ROADPULSE_BLUR", "1") != "0"
+VEHICLES = ("two_wheeler", "auto", "car", "bus_truck")
 
-app = FastAPI(title="RoadPulse mobile API")
+app = FastAPI(title="RoadPulse mobile API", version="2.0")
 db.init_db()
+
 
 # --------------------------------------------------------------------------- tokens
 def _secret() -> bytes:
@@ -65,58 +79,94 @@ def current_user(authorization: str = Header(default="")):
     return user
 
 
-# --------------------------------------------------------------------------- model + jobs
+# --------------------------------------------------------------------------- model + analysis
 _model = None
 _model_lock = threading.Lock()
-_work_lock = threading.Lock()          # only one video is analysed at a time (CPU/GPU friendly)
-JOBS: dict[str, dict] = {}
+_work_lock = threading.Lock()          # one video is analysed at a time (keeps a small server responsive)
 
 
-def get_detect_fn():
+def get_detect_fn(conf: float | None = None):
     """Loaded once, on first use. Tests replace this function with a fake."""
     global _model
     with _model_lock:
         if _model is None:
             _model = rp.load_model(WEIGHTS)
-    return rp.make_detect_fn(_model, conf=CONF)
+    return rp.make_detect_fn(_model, conf=conf if conf is not None else CONF)
 
 
-def _run_job(job_id, user, video_path: Path, gps_path: Path, title: str, start_epoch: float | None):
-    job = JOBS[job_id]
+def _snap_filter():
+    return privacy.blur_snapshot if BLUR else None
+
+
+def _choose_clock(track, info, start_epoch):
+    if start_epoch and track.absolute:                       # phone recording: exact start moment is known
+        return rp.make_clock(track, info, "manual_utc", manual_epoch=start_epoch)
+    ce = info.get("creation_epoch")
+    if track.absolute and ce and track.t[0] - 60 <= ce <= track.t[-1]:   # dashcam clip inside a longer GPS log
+        return rp.make_clock(track, info, "creation_time")
+    return rp.make_clock(track, info, "first_fix")
+
+
+def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Path | None, title: str,
+             start_epoch: float | None, vehicle: str, client_id: str, source: str):
+    last = {"p": -1.0}
     try:
         with _work_lock:
-            job["status"] = "processing"
-            track = rp.load_gps_file(gps_path.name, gps_path.read_bytes())
+            db.job_update(job_id, status="processing")
+            if gps_path is not None:
+                track = rp.load_gps_file(gps_path.name, gps_path.read_bytes())
+            else:                                               # dashcam with GPS stored inside the video
+                track = rp.parse_exiftool(video_path)
             info = rp.video_info(video_path)
-            if start_epoch and track.absolute:
-                clock = rp.make_clock(track, info, "manual_utc", manual_epoch=start_epoch)
-            else:
-                clock = rp.make_clock(track, info, "first_fix")
+            clock = _choose_clock(track, info, start_epoch)
             out = db.TRIPS_DIR / f"u{user['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id[:4]}"
 
             def cb(done, total, found):
-                job["progress"] = round(min(done / max(total, 1), 1.0), 3)
-                job["found"] = found
+                p = round(min(done / max(total, 1), 1.0) * 0.92, 3)      # last 8% = bump check + saving
+                if p - last["p"] >= 0.01:
+                    last["p"] = p
+                    db.job_update(job_id, progress=p, found=found)
 
             res = rp.process_video(video_path, get_detect_fn(), out, track, clock, stride=2, cooldown=1.5,
-                                   min_hits=2, annotate=True, tz_hours=TZ_HOURS, progress_cb=cb)
-            settings = dict(conf=CONF, stride=2, weights=WEIGHTS, via="android")
-            job["trip_id"] = db.save_trip(user["id"], title or video_path.stem, video_path.name, res,
-                                          track.source, settings)
-            job["potholes"] = len(res["events"])
-            job["status"] = "done"
+                                   min_hits=2, annotate=False, tz_hours=TZ_HOURS, progress_cb=cb,
+                                   snap_filter=_snap_filter())
+            imu_stats = {}
+            if imu_path is not None and start_epoch:
+                bumps = imu.to_video_time(imu.parse_bumps(imu_path.read_bytes()), start_epoch, res["info"]["duration"])
+                matched, unmatched = imu.match(res["events"], bumps)
+                extra = imu.rescan_around(video_path, get_detect_fn(imu.RESCAN_CONF), unmatched, out, track, clock,
+                                          TZ_HOURS, len(res["events"]) + 1, _snap_filter())
+                res["events"].extend(extra)
+                if extra:
+                    res["files"] = rp.write_outputs(res["events"], out, track, clock, res["info"])
+                imu_stats = dict(bumps=len(bumps), matched=matched + len(extra))
+            settings = dict(conf=CONF, stride=2, weights=WEIGHTS, via="android", blur=BLUR)
+            trip_id = db.save_trip(user["id"], title or video_path.stem, video_path.name, res, track.source, settings,
+                                   status="approved", vehicle=vehicle, client_id=client_id, imu=imu_stats,
+                                   source=source)
+            db.job_update(job_id, status="done", progress=1.0, trip_id=trip_id, potholes=len(res["events"]),
+                          found=len(res["events"]))
     except Exception as ex:                                  # report the reason to the phone
-        job["status"] = "error"
-        job["error"] = f"{type(ex).__name__}: {ex}"
+        db.job_update(job_id, status="error", error=f"{type(ex).__name__}: {ex}"[:500])
         traceback.print_exc()
     finally:
-        shutil.rmtree(video_path.parent, ignore_errors=True)
+        shutil.rmtree(video_path.parent, ignore_errors=True)  # the server keeps no video, ever
+
+
+# --------------------------------------------------------------------------- helpers
+def _trip_json(t: dict, with_user: bool = False) -> dict:
+    d = dict(id=t["id"], title=t["title"], created_at=t["created_at"], km=round(t["km"] or 0, 2),
+             potholes=t["n_potholes"], duration_s=round(t["video_duration"] or 0), vehicle=t.get("vehicle") or "",
+             imu_bumps=t.get("imu_bumps") or 0, imu_matched=t.get("imu_matched") or 0, source=t.get("source") or "")
+    if with_user:
+        d["username"] = t.get("username")
+    return d
 
 
 # --------------------------------------------------------------------------- endpoints
 @app.get("/api/health")
 def health():
-    return {"ok": True, "time": time.time()}
+    return {"ok": True, "time": time.time(), "version": "2.0"}
 
 
 @app.post("/api/login")
@@ -139,13 +189,24 @@ def register(username: str = Form(...), password: str = Form(...)):
     return {"ok": True}
 
 
+@app.get("/api/me")
+def me(user=Depends(current_user)):
+    return {"id": user["id"], "username": user["username"], "role": user["role"]}
+
+
 @app.post("/api/trips")
-def upload_trip(video: UploadFile = File(...), gps: UploadFile = File(...),
-                title: str = Form(""), start_epoch: str = Form(""), user=Depends(current_user)):
-    """start_epoch = the moment the video started, in epoch milliseconds (or seconds). Optional."""
+def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(None), imu_file: UploadFile | None = File(None),
+                title: str = Form(""), start_epoch: str = Form(""), vehicle: str = Form(""),
+                client_id: str = Form(""), source: str = Form("phone"), user=Depends(current_user)):
+    """start_epoch = the moment the video started, epoch milliseconds (or seconds). gps may be left out for a dashcam
+    video that has GPS stored inside it. client_id = the recording's name on the phone (makes retries safe)."""
+    prev = db.job_for_client(user["id"], client_id.strip())
+    if prev is not None:                                     # same recording sent again after a timeout: no duplicate
+        return {"job_id": prev["id"], "duplicate": True}
     d = Path(tempfile.mkdtemp(prefix="rp_upload_"))
     vp = d / (Path(video.filename or "video.mp4").name)
-    gp = d / (Path(gps.filename or "gps.csv").name)
+    gp = d / (Path(gps.filename or "gps.csv").name) if gps is not None else None
+    ip = d / "bumps.csv" if imu_file is not None else None
     try:
         written = 0
         with open(vp, "wb") as f:
@@ -154,10 +215,14 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile = File(...),
                 if written > MAX_UPLOAD_MB * 1024 * 1024:
                     raise HTTPException(413, f"Video is larger than {MAX_UPLOAD_MB} MB.")
                 f.write(chunk)
-        with open(gp, "wb") as f:
-            shutil.copyfileobj(gps.file, f)
         rp.video_info(vp)                                     # fail fast if it is not a readable video
-        rp.load_gps_file(gp.name, gp.read_bytes())            # fail fast if the GPS file is unusable
+        if gp is not None:
+            with open(gp, "wb") as f:
+                shutil.copyfileobj(gps.file, f)
+            rp.load_gps_file(gp.name, gp.read_bytes())        # fail fast if the GPS file is unusable
+        if ip is not None:
+            with open(ip, "wb") as f:
+                shutil.copyfileobj(imu_file.file, f)
     except HTTPException:
         shutil.rmtree(d, ignore_errors=True)
         raise
@@ -165,28 +230,79 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile = File(...),
         shutil.rmtree(d, ignore_errors=True)
         raise HTTPException(400, f"Could not read the upload: {ex}")
     se = rp.parse_time_value(start_epoch) if start_epoch.strip() else None
+    veh = vehicle if vehicle in VEHICLES else ""
     job_id = uuid.uuid4().hex
-    JOBS[job_id] = dict(status="queued", progress=0.0, found=0, user_id=user["id"], created=time.time())
-    threading.Thread(target=_run_job, args=(job_id, user, vp, gp, title.strip(), se), daemon=True).start()
+    db.job_create(job_id, user["id"], client_id.strip())
+    threading.Thread(target=_run_job, args=(job_id, user, vp, gp, ip, title.strip(), se, veh, client_id.strip(),
+                                            source if source in ("phone", "dashcam") else "phone"), daemon=True).start()
     return {"job_id": job_id}
 
 
 @app.get("/api/jobs/{job_id}")
 def job_status(job_id: str, user=Depends(current_user)):
-    j = JOBS.get(job_id)
-    if j is None or j["user_id"] != user["id"]:
+    j = db.job_get(job_id, user["id"])
+    if j is None:
         raise HTTPException(404, "Unknown job.")
-    return {k: v for k, v in j.items() if k != "user_id"}
+    return {k: j[k] for k in ("status", "progress", "found", "trip_id", "potholes", "error")}
 
 
 @app.get("/api/trips")
-def my_trips(user=Depends(current_user)):
-    return [dict(id=t["id"], title=t["title"], created_at=t["created_at"], km=round(t["km"] or 0, 2),
-                 potholes=t["n_potholes"], duration_s=round(t["video_duration"] or 0))
-            for t in db.list_trips(user["id"])]
+def my_trips(scope: str = "mine", user=Depends(current_user)):
+    if scope == "all":
+        if user["role"] != "admin":
+            raise HTTPException(403, "Only admins can see every user's trips.")
+        return [_trip_json(t, True) for t in db.list_trips(None)]
+    return [_trip_json(t, True) for t in db.list_trips(user["id"])]
+
+
+@app.get("/api/trips/{trip_id}")
+def trip_detail(trip_id: int, user=Depends(current_user)):
+    t = db.get_trip(trip_id, user)
+    if t is None:
+        raise HTTPException(404, "Trip not found.")
+    ps = [dict(n=p["n"], lat=p["lat"], lon=p["lon"], video_time=p["video_time"], local_time=p["local_time"],
+               confidence=p["confidence"], source=p.get("source") or "vision", imu_confirmed=int(p.get("imu_confirmed") or 0),
+               severity=p.get("severity"), gps_quality=p["gps_quality"], status=p["status"])
+          for p in db.trip_potholes(trip_id)]
+    return {**_trip_json(t, True), "potholes_list": ps}
+
+
+@app.get("/api/trips/{trip_id}/snapshots/{n}")
+def trip_snapshot(trip_id: int, n: int, user=Depends(current_user)):
+    t = db.get_trip(trip_id, user)
+    if t is None:
+        raise HTTPException(404, "Trip not found.")
+    p = Path(t["out_dir"]) / "snapshots" / f"pothole_{n:03d}.jpg"
+    if db.TRIPS_DIR.resolve() not in p.resolve().parents or not p.exists():
+        raise HTTPException(404, "No snapshot.")
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.delete("/api/trips/{trip_id}")
+def trip_delete(trip_id: int, user=Depends(current_user)):
+    try:
+        db.delete_trip(trip_id, user)
+    except PermissionError:
+        raise HTTPException(404, "Trip not found.")
+    return {"ok": True}
 
 
 @app.get("/api/community")
-def community(user=Depends(current_user)):
-    cl = db.cluster_potholes(db.community_points(("approved",)))
-    return [dict(lat=c["lat"], lon=c["lon"], confidence=round(c["confidence"], 2), reports=c["reports"]) for c in cl]
+def community(min_conf: float | None = None, user=Depends(current_user)):
+    thr = COMMUNITY_MIN_CONF if min_conf is None else min_conf
+    # a detection counts if the model is confident, OR the phone felt the bump too (two independent signals)
+    pts = [p for p in db.community_points(("approved", "pending"), 0.0)
+           if p["confidence"] >= thr or p.get("imu_confirmed")]
+    cl = db.cluster_potholes(pts)
+    return [dict(lat=c["lat"], lon=c["lon"], confidence=round(c["confidence"], 2), reports=c["reports"],
+                 imu=bool(c["imu_confirmed"]), severity=c["severity"], last_seen=c["last_seen"]) for c in cl]
+
+
+@app.get("/api/stats")
+def stats(user=Depends(current_user)):
+    pts = [p for p in db.community_points(("approved", "pending"), 0.0)
+           if p["confidence"] >= COMMUNITY_MIN_CONF or p.get("imu_confirmed")]
+    cl = db.cluster_potholes(pts)
+    s = db.stats()
+    return {"me": db.user_stats(user["id"]),
+            "community": dict(potholes=len(cl), trips=s["trips"], users=s["users"], km=round(s["km"], 1))}

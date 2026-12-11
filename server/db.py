@@ -44,7 +44,24 @@ CREATE TABLE IF NOT EXISTS potholes(
 CREATE INDEX IF NOT EXISTS ix_p_trip ON potholes(trip_id);
 CREATE INDEX IF NOT EXISTS ix_p_status ON potholes(status);
 CREATE INDEX IF NOT EXISTS ix_t_user ON trips(user_id);
+CREATE TABLE IF NOT EXISTS jobs(
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, client_id TEXT,
+  status TEXT NOT NULL, progress REAL DEFAULT 0, found INTEGER DEFAULT 0,
+  trip_id INTEGER, potholes INTEGER, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_j_client ON jobs(user_id, client_id);
 """
+
+# Columns added after the first release (added to existing databases by _migrate)
+MIGRATIONS = [
+    ("trips", "vehicle", "TEXT"),
+    ("trips", "client_id", "TEXT"),
+    ("trips", "imu_bumps", "INTEGER DEFAULT 0"),
+    ("trips", "imu_matched", "INTEGER DEFAULT 0"),
+    ("trips", "source", "TEXT"),
+    ("potholes", "source", "TEXT DEFAULT 'vision'"),
+    ("potholes", "imu_confirmed", "INTEGER DEFAULT 0"),
+    ("potholes", "severity", "REAL"),
+]
 
 
 # ----------------------------------------------------------------- plumbing
@@ -71,9 +88,20 @@ def _x(sql, args=()):
         return c.execute(sql, args).lastrowid
 
 
+def _migrate(c):
+    for table, col, ddl in MIGRATIONS:
+        have = {r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()}
+        if col not in have:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db():
     with closing(_conn()) as c, c:
         c.executescript(SCHEMA)
+        _migrate(c)
+        # a server restart kills running analyses: tell the phone so it can upload again
+        c.execute("UPDATE jobs SET status='error', error='The server restarted while analysing. Please upload again.', "
+                  "updated_at=? WHERE status IN ('queued','processing')", (time.time(),))
 
 
 # ----------------------------------------------------------------- users
@@ -155,21 +183,28 @@ def set_password(uid: int, new_pw: str):
 
 
 # ----------------------------------------------------------------- trips
-def save_trip(user_id, title, video_name, res: dict, gps_source: str, settings: dict) -> int:
+def save_trip(user_id, title, video_name, res: dict, gps_source: str, settings: dict, *,
+              status: str = "pending", vehicle: str = "", client_id: str = "", imu: dict | None = None,
+              source: str = "") -> int:
+    """status: 'pending' (website review flow) or 'approved' (the phone app: no admin approval step)."""
     now = time.time()
     ev = res["events"]
+    imu = imu or {}
     with closing(_conn()) as c, c:
         tid = c.execute(
-            "INSERT INTO trips(user_id,title,video_name,created_at,out_dir,gps_source,km,video_duration,n_potholes,settings)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO trips(user_id,title,video_name,created_at,out_dir,gps_source,km,video_duration,n_potholes,settings,"
+            "vehicle,client_id,imu_bumps,imu_matched,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (user_id, title, video_name, now, res["out_dir"], gps_source, res.get("km", 0.0),
-             res["info"]["duration"], len(ev), json.dumps(settings))).lastrowid
+             res["info"]["duration"], len(ev), json.dumps(settings), vehicle, client_id,
+             int(imu.get("bumps", 0)), int(imu.get("matched", 0)), source)).lastrowid
         c.executemany(
             "INSERT INTO potholes(trip_id,user_id,n,video_time_s,video_time,gps_time_utc,local_time,lat,lon,"
-            "gps_quality,confidence,hits,duration_s,area_pct,snapshot,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "gps_quality,confidence,hits,duration_s,area_pct,snapshot,created_at,status,source,imu_confirmed,severity)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(tid, user_id, e["id"], e["video_time_s"], e["video_time"], e["gps_time_utc"], e["local_time"],
               e["lat"], e["lon"], e["gps_quality"], e["confidence"], e["hits"], e["duration_s"],
-              e["box_area_pct"], e["snapshot"], now) for e in ev])
+              e["box_area_pct"], e["snapshot"], now, status, e.get("source", "vision"),
+              int(bool(e.get("imu_confirmed"))), e.get("severity")) for e in ev])
     return tid
 
 
@@ -262,9 +297,50 @@ def cluster_potholes(points, radius_m=15.0):
         out.append(dict(id=c["best"]["id"], lat=c["lat"], lon=c["lon"], confidence=c["best"]["confidence"],
                         status=c["best"]["status"], reports=len(m), trips=len({x["trip_id"] for x in m}),
                         users=len({x["user_id"] for x in m}), snapshot=c["best"]["snapshot"],
+                        imu_confirmed=int(any(x.get("imu_confirmed") for x in m)),
+                        severity=max([x.get("severity") or 0 for x in m] or [0]),
                         out_dir=c["best"]["out_dir"], last_seen=max(x["created_at"] for x in m),
                         local_time=c["best"]["local_time"]))
     return out
+
+
+# ----------------------------------------------------------------- jobs (phone uploads)
+def job_create(job_id: str, user_id: int, client_id: str = "") -> None:
+    now = time.time()
+    _x("INSERT INTO jobs(id,user_id,client_id,status,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
+       (job_id, user_id, client_id, now, now))
+
+
+def job_update(job_id: str, **fields) -> None:
+    allowed = {"status", "progress", "found", "trip_id", "potholes", "error"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if not fields:
+        return
+    sets = ", ".join(f"{k}=?" for k in fields)
+    _x(f"UPDATE jobs SET {sets}, updated_at=? WHERE id=?", (*fields.values(), time.time(), job_id))
+
+
+def job_get(job_id: str, user_id: int):
+    return _one("SELECT * FROM jobs WHERE id=? AND user_id=?", (job_id, user_id))
+
+
+def job_for_client(user_id: int, client_id: str):
+    """The newest job of this phone recording that has not failed (makes uploads safe to retry)."""
+    if not client_id:
+        return None
+    return _one("SELECT * FROM jobs WHERE user_id=? AND client_id=? AND status<>'error' "
+                "ORDER BY created_at DESC LIMIT 1", (user_id, client_id))
+
+
+# ----------------------------------------------------------------- per-user numbers for the app
+def user_stats(user_id: int) -> dict:
+    r = _one("SELECT COUNT(*) AS trips, COALESCE(SUM(km),0) AS km, COALESCE(SUM(n_potholes),0) AS potholes "
+             "FROM trips WHERE user_id=?", (user_id,))
+    week = time.time() - 7 * 86400
+    w = _one("SELECT COALESCE(SUM(km),0) AS km, COALESCE(SUM(n_potholes),0) AS potholes FROM trips "
+             "WHERE user_id=? AND created_at>=?", (user_id, week))
+    return dict(trips=r["trips"], km=round(r["km"], 1), potholes=r["potholes"],
+                km_week=round(w["km"], 1), potholes_week=w["potholes"])
 
 
 # ----------------------------------------------------------------- stats

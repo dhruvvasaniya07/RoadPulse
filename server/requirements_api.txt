@@ -1,3 +1,9 @@
+# RoadPulse mobile API (phone app server). pip install -r requirements_api.txt
 fastapi
 uvicorn[standard]
 python-multipart
+ultralytics>=8.4
+opencv-python-headless
+numpy
+pandas
+folium

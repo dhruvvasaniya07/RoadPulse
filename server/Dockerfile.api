@@ -1,0 +1,17 @@
+# RoadPulse mobile API for a cloud server (works on x86 and on Oracle's free ARM machines).
+# Not built in the authoring sandbox (no Docker there): treat the first build as a test.
+FROM python:3.11-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libimage-exiftool-perl libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY requirements_api.txt .
+# CPU-only PyTorch keeps the image small (a free VM has no GPU)
+RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements_api.txt
+# the small general model used by the privacy blur (people / vehicles); downloaded once at build time
+RUN python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')"
+COPY . .
+ENV ROADPULSE_DATA=/data
+ENV ROADPULSE_WEIGHTS=/models/best.pt
+VOLUME /data
+EXPOSE 8000
+CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]

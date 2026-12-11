@@ -13,3 +13,9 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+/.kotlin/
+/deploy/.env
+/deploy/.env.*
+!/deploy/.env.example
+/server/*.pt

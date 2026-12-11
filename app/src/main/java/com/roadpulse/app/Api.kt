@@ -1,85 +1,175 @@
 package com.roadpulse.app
 
-import okhttp3.FormBody
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import okhttp3.FormBody
 
-/** Everything the phone says to the RoadPulse server lives here. Call these from a background Thread. */
+class ApiException(val code: Int, message: String) : Exception(message)
+
+/** Turns any network failure into a sentence a driver can understand. */
+fun friendlyError(e: Throwable): String = when (e) {
+    is ApiException -> e.message ?: "Server error"
+    is UnknownHostException -> "Can't find the server. Check the address and your internet connection."
+    is SocketTimeoutException -> "The server took too long to answer."
+    is ConnectException -> "Can't reach the server. Is it running, and are you on the right network?"
+    is IOException -> "Connection problem: ${e.message ?: "network error"}"
+    else -> e.message ?: e.javaClass.simpleName
+}
+
+/** All calls are blocking: run them inside withContext(Dispatchers.IO) or a worker. */
 object Api {
-    var baseUrl = "http://10.0.2.2:8000"   // 10.0.2.2 = your PC, seen from the emulator. Real phone: type your PC's IP on the login screen.
-    var token = ""
-
-    data class Trip(val id: Int, val title: String, val potholes: Int, val km: Double, val created: Double)
+    data class Trip(val id: Int, val title: String, val createdAt: Double, val km: Double, val potholes: Int, val durationS: Int,
+                    val vehicle: String, val imuBumps: Int, val imuMatched: Int, val source: String, val username: String)
+    data class Pothole(val n: Int, val lat: Double?, val lon: Double?, val videoTime: String, val localTime: String,
+                       val confidence: Double, val source: String, val imuConfirmed: Boolean, val severity: Double?, val gpsQuality: String)
+    data class TripDetail(val trip: Trip, val potholes: List<Pothole>)
+    data class CommunityPoint(val lat: Double, val lon: Double, val confidence: Double, val reports: Int, val imu: Boolean, val severity: Double)
+    data class Stats(val myTrips: Int, val myKm: Double, val myPotholes: Int, val kmWeek: Double, val potholesWeek: Int,
+                     val commPotholes: Int, val commTrips: Int, val commUsers: Int, val commKm: Double)
+    data class Job(val status: String, val progress: Double, val found: Int, val tripId: Int?, val potholes: Int?, val error: String)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.MINUTES)     // big videos take a while on slow Wi-Fi
-        .readTimeout(2, TimeUnit.MINUTES)
+        .writeTimeout(20, TimeUnit.MINUTES)      // big videos on slow Wi-Fi
+        .readTimeout(5, TimeUnit.MINUTES)
         .build()
+    private val quick = client.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
 
-    private fun fail(r: Response): Nothing {
+    private fun url(path: String) = Prefs.baseUrl.trim().trimEnd('/') + path
+    private fun authed(path: String) = Request.Builder().url(url(path)).header("Authorization", "Bearer ${Session.token}")
+
+    private fun check(r: Response) {
+        if (r.isSuccessful) return
         val txt = r.body?.string().orEmpty()
         val msg = try { JSONObject(txt).getString("detail") } catch (e: Exception) { "Server error (HTTP ${r.code})" }
-        throw Exception(msg)
+        throw ApiException(r.code, msg)
     }
 
-    private fun get(path: String): String {
-        val req = Request.Builder().url("$baseUrl$path").header("Authorization", "Bearer $token").build()
-        client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) fail(r)
-            return r.body!!.string()
-        }
+    private fun getJson(path: String, c: OkHttpClient = quick): String {
+        c.newCall(authed(path).build()).execute().use { r -> check(r); return r.body!!.string() }
     }
+
+    private fun JSONObject.dbl(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)
+
+    // ---------------------------------------------------------------- account
+    fun health(base: String): Boolean = try {
+        quick.newCall(Request.Builder().url(base.trim().trimEnd('/') + "/api/health").build()).execute().use { it.isSuccessful }
+    } catch (e: Exception) { false }
 
     fun login(user: String, pass: String) {
         val body = FormBody.Builder().add("username", user.trim()).add("password", pass).build()
-        client.newCall(Request.Builder().url("$baseUrl/api/login").post(body).build()).execute().use { r ->
-            if (!r.isSuccessful) fail(r)
-            token = JSONObject(r.body!!.string()).getString("token")
+        quick.newCall(Request.Builder().url(url("/api/login")).post(body).build()).execute().use { r ->
+            check(r)
+            val j = JSONObject(r.body!!.string())
+            Session.signIn(j.getString("token"), j.optString("username", user.trim()), j.optString("role", "user"))
         }
     }
 
     fun register(user: String, pass: String) {
         val body = FormBody.Builder().add("username", user.trim()).add("password", pass).build()
-        client.newCall(Request.Builder().url("$baseUrl/api/register").post(body).build()).execute().use { r ->
-            if (!r.isSuccessful) fail(r)
+        quick.newCall(Request.Builder().url(url("/api/register")).post(body).build()).execute().use { check(it) }
+    }
+
+    // ---------------------------------------------------------------- upload
+    private class ProgressBody(val file: File, val type: MediaType, val onSent: (Long, Long) -> Unit) : RequestBody() {
+        override fun contentType() = type
+        override fun contentLength() = file.length()
+        override fun writeTo(sink: BufferedSink) {
+            val total = file.length()
+            file.inputStream().use { ins ->
+                val buf = ByteArray(64 * 1024)
+                var sent = 0L
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    sink.write(buf, 0, n)
+                    sent += n
+                    onSent(sent, total)
+                }
+            }
         }
     }
 
-    /** Sends video + GPS file. Returns the server's job id. */
-    fun upload(video: File): String {
-        val base = video.nameWithoutExtension
-        val gps = File(video.parentFile, "$base.csv")
-        val meta = File(video.parentFile, "$base.json")
-        val startEpoch = if (meta.exists()) JSONObject(meta.readText()).optLong("start_epoch", 0L) else 0L
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("title", base)
-            .addFormDataPart("start_epoch", if (startEpoch > 0) startEpoch.toString() else "")
-            .addFormDataPart("video", video.name, video.asRequestBody("video/mp4".toMediaType()))
-            .addFormDataPart("gps", gps.name, gps.asRequestBody("text/csv".toMediaType()))
-            .build()
-        val req = Request.Builder().url("$baseUrl/api/trips").header("Authorization", "Bearer $token").post(body).build()
-        client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) fail(r)
-            return JSONObject(r.body!!.string()).getString("job_id")
-        }
+    /** Sends one recording. Returns the server's job id. onProgress gets 0..1 for the video part. */
+    fun upload(t: LocalTrip, onProgress: (Float) -> Unit): String {
+        val m = t.meta()
+        val gps = t.gpsFile()
+        val bumps = t.bumps
+        val b = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("title", m.title)
+            .addFormDataPart("start_epoch", if (m.startEpoch > 0) m.startEpoch.toString() else "")
+            .addFormDataPart("vehicle", m.vehicle)
+            .addFormDataPart("client_id", t.name)
+            .addFormDataPart("source", m.source)
+        if (bumps.exists() && bumps.length() > 40) b.addFormDataPart("imu_file", bumps.name, bumps.asRequestBody("text/csv".toMediaType()))
+        if (gps != null) b.addFormDataPart("gps", gps.name, gps.asRequestBody("text/csv".toMediaType()))
+        b.addFormDataPart("video", t.video.name, ProgressBody(t.video, "video/mp4".toMediaType()) { s, tot -> onProgress(s.toFloat() / tot) })
+        val req = authed("/api/trips").post(b.build()).build()
+        client.newCall(req).execute().use { r -> check(r); return JSONObject(r.body!!.string()).getString("job_id") }
     }
 
-    fun jobStatus(jobId: String): JSONObject = JSONObject(get("/api/jobs/$jobId"))
+    fun job(id: String): Job {
+        val j = JSONObject(getJson("/api/jobs/$id"))
+        return Job(j.optString("status"), j.optDouble("progress", 0.0), j.optInt("found"),
+            if (j.isNull("trip_id")) null else j.optInt("trip_id"), if (j.isNull("potholes")) null else j.optInt("potholes"),
+            if (j.isNull("error")) "" else j.optString("error"))
+    }
 
-    fun trips(): List<Trip> {
-        val arr = JSONArray(get("/api/trips"))
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            Trip(o.getInt("id"), o.optString("title"), o.getInt("potholes"), o.optDouble("km", 0.0), o.getDouble("created_at"))
+    // ---------------------------------------------------------------- read
+    private fun trip(o: JSONObject) = Trip(o.getInt("id"), o.optString("title"), o.getDouble("created_at"), o.optDouble("km", 0.0),
+        o.optInt("potholes"), o.optInt("duration_s"), o.optString("vehicle"), o.optInt("imu_bumps"), o.optInt("imu_matched"),
+        o.optString("source"), o.optString("username"))
+
+    fun trips(all: Boolean): List<Trip> {
+        val arr = JSONArray(getJson(if (all) "/api/trips?scope=all" else "/api/trips"))
+        return List(arr.length()) { trip(arr.getJSONObject(it)) }
+    }
+
+    fun tripDetail(id: Int): TripDetail {
+        val o = JSONObject(getJson("/api/trips/$id"))
+        val arr = o.getJSONArray("potholes_list")
+        val ps = List(arr.length()) { i ->
+            val p = arr.getJSONObject(i)
+            Pothole(p.getInt("n"), p.dbl("lat"), p.dbl("lon"), p.optString("video_time"), p.optString("local_time"),
+                p.optDouble("confidence"), p.optString("source"), p.optInt("imu_confirmed") == 1, p.dbl("severity"), p.optString("gps_quality"))
         }
+        return TripDetail(trip(o), ps)
+    }
+
+    fun snapshot(tripId: Int, n: Int): ByteArray? = try {
+        quick.newCall(authed("/api/trips/$tripId/snapshots/$n").build()).execute().use { r -> if (r.isSuccessful) r.body!!.bytes() else null }
+    } catch (e: Exception) { null }
+
+    fun deleteTrip(id: Int) {
+        quick.newCall(authed("/api/trips/$id").delete().build()).execute().use { check(it) }
+    }
+
+    fun community(): List<CommunityPoint> {
+        val arr = JSONArray(getJson("/api/community"))
+        return List(arr.length()) { val o = arr.getJSONObject(it)
+            CommunityPoint(o.getDouble("lat"), o.getDouble("lon"), o.optDouble("confidence"), o.optInt("reports", 1), o.optBoolean("imu"), o.optDouble("severity", 0.0)) }
+    }
+
+    fun stats(): Stats {
+        val j = JSONObject(getJson("/api/stats"))
+        val me = j.getJSONObject("me"); val c = j.getJSONObject("community")
+        return Stats(me.optInt("trips"), me.optDouble("km"), me.optInt("potholes"), me.optDouble("km_week"), me.optInt("potholes_week"),
+            c.optInt("potholes"), c.optInt("trips"), c.optInt("users"), c.optDouble("km"))
     }
 }

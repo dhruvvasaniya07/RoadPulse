@@ -1,0 +1,245 @@
+package com.roadpulse.app
+
+import android.graphics.BitmapFactory
+import android.graphics.drawable.GradientDrawable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.TilesOverlay
+import java.io.File
+
+// =====================================================================================================  TRIP DETAIL
+private sealed interface DetailLoad {
+    object Loading : DetailLoad
+    class Ok(val d: Api.TripDetail) : DetailLoad
+    class Err(val msg: String) : DetailLoad
+}
+
+@Composable
+private fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
+    var bmp by remember(tripId, n) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(tripId, n) {
+        bmp = withContext(Dispatchers.IO) {
+            Api.snapshot(tripId, n)?.let { b ->
+                BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
+            }
+        }
+    }
+    Box(modifier.clip(RpShape.md).background(rp.surfaceHigh), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Ic(R.drawable.ic_photo_camera, rp.outline)
+    }
+}
+
+@Composable
+fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: () -> Unit, onMap: (MapRequest) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var load by remember { mutableStateOf<DetailLoad>(DetailLoad.Loading) }
+    var confirm by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(id, reload) {
+        load = DetailLoad.Loading
+        load = try { DetailLoad.Ok(withContext(Dispatchers.IO) { Api.tripDetail(id) }) } catch (e: Exception) {
+            if (e is ApiException && e.code == 401) Session.signOut(); DetailLoad.Err(friendlyError(e)) }
+    }
+
+    Column(Modifier.fillMaxSize().background(rp.background)) {
+        TopBar("Trip", serverOk, onBell, onBack)
+        when (val l = load) {
+            is DetailLoad.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = rp.secondary) }
+            is DetailLoad.Err -> Column(Modifier.padding(16.dp)) {
+                Banner(l.msg, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error, "Could not load this trip")
+                Spacer(Modifier.height(12.dp)); PillButton("Try again", { reload++ }, icon = R.drawable.ic_refresh)
+            }
+            is DetailLoad.Ok -> {
+                val t = l.d.trip
+                val ps = l.d.potholes
+                val pins = ps.filter { it.lat != null && it.lon != null }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Txt(t.title, RpT.headlineSm)
+                            val who = if (Session.isAdmin && t.username.isNotBlank()) "Recorded by ${t.username} · " else ""
+                            Txt(who + Fmt.dateTime((t.createdAt * 1000).toLong()) + if (t.vehicle.isNotBlank()) " · " + VehicleType.fromId(t.vehicle).label else "", RpT.bodySm, rp.onSurfaceVariant)
+                        }
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Mini(Modifier.weight(1f), "Potholes", "${t.potholes}")
+                            Mini(Modifier.weight(1f), "Distance", "%.1f km".format(t.km))
+                            Mini(Modifier.weight(1f), "Duration", Fmt.minutes(t.durationS.toLong()))
+                        }
+                    }
+                    if (t.imuBumps > 0) item {
+                        Banner("The phone felt ${t.imuBumps} bumps; ${t.imuMatched} match a pothole the camera found.", rp.secondaryContainer, rp.onSecondaryContainer, R.drawable.ic_sensors)
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PillButton("Show on map", {
+                                onMap(MapRequest(t.title, pins.map { MapPt(it.lat!!, it.lon!!, if (it.imuConfirmed) 1 else 0, "Pothole ${it.n}", "Confidence ${(it.confidence * 100).toInt()}%") }))
+                            }, icon = R.drawable.ic_map, enabled = pins.isNotEmpty(), height = 40.dp)
+                            OutlinePill("Delete trip", { confirm = true }, color = rp.error, icon = R.drawable.ic_delete)
+                        }
+                    }
+                    if (err != null) item { Banner(err!!, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error) }
+                    item { Txt("Potholes", RpT.titleMd) }
+                    if (ps.isEmpty()) item { Txt("No potholes were found in this trip. Good road, or the video was too dark or blurred.", RpT.bodyMd, rp.onSurfaceVariant) }
+                    items(ps, key = { it.n }) { p ->
+                        Card1(Modifier.fillMaxWidth(), shape = RpShape.xl, padding = 12.dp) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Snapshot(t.id, p.n, Modifier.size(width = 112.dp, height = 84.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Txt("Pothole ${p.n} · ${p.videoTime}", RpT.titleSm)
+                                    Txt(if (p.lat != null && p.lon != null) Fmt.coord(p.lat, p.lon) else "No GPS position", RpT.monoSm, rp.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Tag("${(p.confidence * 100).toInt()}%", rp.warningContainer, rp.onWarningContainer)
+                                        if (p.imuConfirmed) Tag(if (p.source == "imu+vision") "Bump + video" else "Bump confirmed", rp.secondaryContainer, rp.onSecondaryContainer)
+                                    }
+                                    if (p.localTime.isNotBlank()) Txt(p.localTime, RpT.labelSm, rp.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (confirm) AlertDialog(
+                    onDismissRequest = { if (!busy) confirm = false }, containerColor = rp.surfaceHigh, shape = RpShape.dialog,
+                    title = { Txt("Delete this trip?", RpT.headlineSm) },
+                    text = { Txt("The trip and its potholes are removed from the server and the community map. This cannot be undone.", RpT.bodyMd, rp.onSurfaceVariant) },
+                    confirmButton = { TextButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { Api.deleteTrip(id) }; Bus.changed(); onBack() }
+                            catch (e: Exception) { err = friendlyError(e); busy = false; confirm = false }
+                        }
+                    }) { Text("Delete", color = rp.error) } },
+                    dismissButton = { TextButton(enabled = !busy, onClick = { confirm = false }) { Text("Cancel", color = rp.onSurfaceVariant) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Mini(modifier: Modifier, label: String, value: String) {
+    Card1(modifier, shape = RpShape.md, padding = 12.dp) {
+        Column { Txt(label, RpT.labelSm, rp.onSurfaceVariant); Txt(value, RpT.titleMd, maxLines = 1) }
+    }
+}
+
+// =====================================================================================================  MAP
+class MapPt(val lat: Double, val lon: Double, val kind: Int, val title: String, val snippet: String)   // kind 0 normal, 1 bump-confirmed, 2 hot spot
+class MapRequest(val title: String, val points: List<MapPt>?)                                           // points == null: load the community map
+
+@Composable
+fun MapScreen(req: MapRequest, serverOk: Boolean?, onBell: () -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val owner = ctx as LifecycleOwner
+    var points by remember { mutableStateOf(req.points) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val dark = rp.dark
+
+    LaunchedEffect(req) {
+        if (req.points == null) {
+            try {
+                points = withContext(Dispatchers.IO) {
+                    Api.community().map {
+                        MapPt(it.lat, it.lon, if (it.reports >= 3) 2 else if (it.imu || it.reports == 2) 1 else 0,
+                            "${it.reports} report${if (it.reports == 1) "" else "s"}", "Confidence ${(it.confidence * 100).toInt()}%" + if (it.imu) " · bump confirmed" else "")
+                    }
+                }
+            } catch (e: Exception) { err = friendlyError(e); points = emptyList() }
+        }
+    }
+
+    val map = remember {
+        Configuration.getInstance().apply {
+            userAgentValue = ctx.packageName
+            osmdroidBasePath = File(ctx.cacheDir, "osmdroid"); osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
+        }
+        MapView(ctx).apply { setTileSource(TileSourceFactory.MAPNIK); setMultiTouchControls(true); minZoomLevel = 3.0; controller.setZoom(12.0); controller.setCenter(GeoPoint(19.0760, 72.8777)) }
+    }
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) map.onResume() else if (e == Lifecycle.Event.ON_PAUSE) map.onPause() }
+        owner.lifecycle.addObserver(obs); map.onResume()
+        onDispose { owner.lifecycle.removeObserver(obs); map.onPause(); map.onDetach() }
+    }
+
+    Column(Modifier.fillMaxSize().background(rp.background)) {
+        TopBar(req.title, serverOk, onBell, onBack)
+        Box(Modifier.fillMaxSize()) {
+            AndroidView(factory = { map }, modifier = Modifier.fillMaxSize(), update = { m ->
+                m.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null)
+                m.overlays.removeAll { it is Marker }
+                val pts = points.orEmpty()
+                val density = ctx.resources.displayMetrics.density
+                pts.forEach { p ->
+                    val d = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        val px = ((if (p.kind == 2) 22 else 16) * density).toInt()
+                        setSize(px, px)
+                        setColor(when (p.kind) { 2 -> 0xFFBA1A1A.toInt(); 1 -> 0xFFC77A1E.toInt(); else -> 0xFFE3A857.toInt() })
+                        setStroke((2 * density).toInt(), 0xFFFFFFFF.toInt())
+                    }
+                    m.overlays.add(Marker(m).apply {
+                        position = GeoPoint(p.lat, p.lon); icon = d; title = p.title; snippet = p.snippet
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    })
+                }
+                if (pts.size == 1) { m.controller.setZoom(17.0); m.controller.setCenter(GeoPoint(pts[0].lat, pts[0].lon)) }
+                else if (pts.size > 1) {
+                    val box = BoundingBox.fromGeoPoints(pts.map { GeoPoint(it.lat, it.lon) })
+                    m.addOnFirstLayoutListener { _, _, _, _, _ -> m.zoomToBoundingBox(box.increaseByScale(1.3f), false) }
+                    if (m.width > 0) m.zoomToBoundingBox(box.increaseByScale(1.3f), false)
+                }
+                m.invalidate()
+            })
+            Column(Modifier.align(Alignment.BottomStart).padding(12.dp).clip(RpShape.md).background(rp.surfaceContainer).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (points == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = rp.secondary); Spacer(Modifier.width(8.dp)); Txt("Loading…", RpT.labelMd)
+                } else Txt("${points!!.size} pothole spot${if (points!!.size == 1) "" else "s"}", RpT.titleSm)
+                if (err != null) Txt(err!!, RpT.bodySm, rp.error)
+                LegendDot(0xFFE3A857, "Seen once"); LegendDot(0xFFC77A1E, "Bump-confirmed or seen twice"); LegendDot(0xFFBA1A1A, "Reported 3+ times")
+                Txt("Map © OpenStreetMap contributors", RpT.labelSm, rp.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(argb: Long, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(RpShape.full).background(androidx.compose.ui.graphics.Color(argb)))
+        Spacer(Modifier.width(8.dp)); Txt(text, RpT.labelSm, rp.onSurfaceVariant)
+    }
+}
