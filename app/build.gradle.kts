@@ -13,8 +13,8 @@ android {
         applicationId = "com.roadpulse.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -53,14 +53,20 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
-    // Camera (records the video)
-    implementation("androidx.camera:camera-core:1.3.4")
-    implementation("androidx.camera:camera-camera2:1.3.4")
-    implementation("androidx.camera:camera-lifecycle:1.3.4")
-    implementation("androidx.camera:camera-video:1.3.4")
-    implementation("androidx.camera:camera-view:1.3.4")
+    // Camera: preview + video recording + the dashcam-style text stamp (OverlayEffect)
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-video:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-effects:1.4.2")
     // GPS
     implementation("com.google.android.gms:play-services-location:21.3.0")
     // Talking to the server
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Recording keeps running as a foreground service; uploads are retried by WorkManager
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // Community map (OpenStreetMap tiles, no API key)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 }
