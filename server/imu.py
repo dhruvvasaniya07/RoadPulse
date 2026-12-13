@@ -112,6 +112,7 @@ def rescan_around(video_path, detect_low, bumps: list[dict], out_dir, track, clo
             local_time=rp.fmt_utc(gps_t, tz_hours) if track is not None and track.absolute else "",
             lat=round(loc["lat"], 6) if loc else None, lon=round(loc["lon"], 6) if loc else None,
             gps_quality=loc["quality"] if loc else "no-gps", confidence=round(float(best["conf"]), 3),
+            loc_class=loc.get("loc_class") if loc else None, loc_radius_m=loc.get("radius_m") if loc else None,
             hits=hits, duration_s=round(2 * RESCAN_HALF_WINDOW_S, 2), box_area_pct=round(100.0 * bw * bh / (W * H), 2),
             snapshot=name, source="imu+vision", imu_confirmed=1, severity=round(b["sigma"], 2)))
         eid += 1

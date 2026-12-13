@@ -56,7 +56,7 @@ fun LoginScreen() {
 
     LaunchedEffect(Unit) {
         while (true) {
-            conn = withContext(Dispatchers.IO) { Api.health(Prefs.baseUrl) }
+            conn = withContext(Dispatchers.IO) { Api.health() }
             delay(20_000)
         }
     }
@@ -209,7 +209,7 @@ fun RecordScreen(serverOk: Boolean?, stats: Api.Stats?, onBell: () -> Unit, onOp
                 launcher.launch(p.toTypedArray())
             }
             else -> Preparation(stats, onOpenMap, notif) {
-                launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                if (Build.VERSION.SDK_INT >= 33) launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             }
         }
     }
@@ -292,7 +292,7 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(RpShape.md).background(Color.Black)) {
             CameraPreviewView(Modifier.fillMaxSize())
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Tag("Camera ready", Color(0x99000000), Color.White)
+                Tag(if (CameraController.videoCapture != null) "Camera ready" else if (RecState.error != null) "Camera unavailable" else "Starting camera", Color(0x99000000), Color.White)
                 Spacer(Modifier.weight(1f))
                 Tag("00:00:00", Color(0x99000000), Color.White)
             }
@@ -357,7 +357,7 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
             PillButton("Start recording", {
                 RecState.error = null
                 RecordingService.start(ctx)
-            }, Modifier.fillMaxWidth(), icon = R.drawable.ic_fiber_manual_record, container = rp.tertiary, content = rp.onTertiary, height = 56.dp)
+            }, Modifier.fillMaxWidth(), enabled = CameraController.videoCapture != null, icon = R.drawable.ic_fiber_manual_record, container = rp.tertiary, content = rp.onTertiary, height = 56.dp)
             Spacer(Modifier.height(8.dp))
             Txt("Tap before driving. The tabs lock during capture, and recording continues if the screen turns off.", RpT.bodySm, rp.onSurfaceVariant, align = TextAlign.Center)
         }

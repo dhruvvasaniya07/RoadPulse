@@ -11,7 +11,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -76,9 +75,9 @@ val LocalRp = staticCompositionLocalOf { LightRp }
 val rp: RpColors @Composable @ReadOnlyComposable get() = LocalRp.current
 
 // ---------------------------------------------------------------- fonts (bundled in res/font, so every phone looks the same)
-@OptIn(ExperimentalTextApi::class)
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun crimson(w: Int) = Font(R.font.crimson_pro, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
-@OptIn(ExperimentalTextApi::class)
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
 private fun roboto(w: Int) = Font(R.font.roboto, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
 val CrimsonPro = FontFamily(crimson(400), crimson(600), crimson(700))
 val Roboto = FontFamily(roboto(400), roboto(500), roboto(700))

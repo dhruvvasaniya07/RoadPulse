@@ -53,6 +53,14 @@ else:
     assert (privacy.blur_snapshot(blank) == blank).all()
     print("Haar fallback runs OK")
 
+class BrokenDetector:
+    def predict(self, *args, **kwargs):
+        raise RuntimeError("synthetic detector failure")
+
+
+privacy._model, privacy._failed = BrokenDetector(), False
+assert privacy.blur_snapshot(noisy).std() < noisy.std() / 3
+print("Detector failure fallback OK")
 privacy._model, privacy._failed = None, False
 try:
     import urllib.request, tempfile, os

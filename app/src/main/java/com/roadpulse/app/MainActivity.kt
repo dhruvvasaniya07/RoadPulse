@@ -45,6 +45,7 @@ fun Root() {
     val dark = when (mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     RoadPulseTheme(dark) {
         if (!Session.loggedIn) { SystemBars(dark); LoginScreen() }
+        else if (!Session.consentOk) { SystemBars(dark); ConsentScreen() }          // nothing is recorded or uploaded before this
         else Shell(dark, mode) { mode = it; Prefs.theme = it }
     }
 }
@@ -58,7 +59,10 @@ private fun Shell(appDark: Boolean, themeMode: Int, onTheme: (Int) -> Unit) {
     var serverOk by remember { mutableStateOf<Boolean?>(null) }
     var stats by remember { mutableStateOf<Api.Stats?>(null) }
 
-    LaunchedEffect(Unit) { while (true) { serverOk = withContext(Dispatchers.IO) { Api.health(Prefs.baseUrl) }; delay(20_000) } }
+    LaunchedEffect(Unit) {            // the privacy notice may have changed on the server since the last visit
+        try { withContext(Dispatchers.IO) { Api.refreshMe() } } catch (e: ApiException) { if (e.code == 401) Session.signOut() } catch (e: Exception) { }
+    }
+    LaunchedEffect(Unit) { while (true) { serverOk = withContext(Dispatchers.IO) { Api.health() }; delay(20_000) } }
     LaunchedEffect(tab) {
         stats = try { withContext(Dispatchers.IO) { Api.stats() } } catch (e: ApiException) { if (e.code == 401) Session.signOut(); stats } catch (e: Exception) { stats }
     }

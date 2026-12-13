@@ -493,6 +493,7 @@ def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None,
             local_time=fmt_utc(gps_t, tz_hours) if track is not None and track.absolute else "",
             lat=round(loc["lat"], 6) if loc else None, lon=round(loc["lon"], 6) if loc else None,
             gps_quality=loc["quality"] if loc else "no-gps", confidence=round(e["conf"], 3),
+            loc_class=loc.get("loc_class") if loc else None, loc_radius_m=loc.get("radius_m") if loc else None,
             hits=e["hits"], duration_s=round(e["t_last"] - e["t_start"], 2),
             box_area_pct=round(e["area_pct"], 2), snapshot=snap_name))
 
@@ -526,7 +527,7 @@ def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None,
 # Outputs
 # --------------------------------------------------------------------------
 CSV_COLS = ["id", "video_time_s", "video_time", "gps_time_utc", "local_time", "lat", "lon",
-            "gps_quality", "confidence", "hits", "duration_s", "box_area_pct", "snapshot"]
+            "gps_quality", "loc_class", "loc_radius_m", "confidence", "hits", "duration_s", "box_area_pct", "snapshot"]
 
 
 def _thumb_b64(path, width=300):

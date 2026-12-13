@@ -36,14 +36,17 @@ object Api {
     data class Trip(val id: Int, val title: String, val createdAt: Double, val km: Double, val potholes: Int, val durationS: Int,
                     val vehicle: String, val imuBumps: Int, val imuMatched: Int, val source: String, val username: String)
     data class Pothole(val n: Int, val lat: Double?, val lon: Double?, val videoTime: String, val localTime: String,
-                       val confidence: Double, val source: String, val imuConfirmed: Boolean, val severity: Double?, val gpsQuality: String)
+                       val confidence: Double, val source: String, val imuConfirmed: Boolean, val severity: Double?, val gpsQuality: String,
+                       val locClass: String = "", val locRadiusM: Double? = null)
     data class TripDetail(val trip: Trip, val potholes: List<Pothole>)
-    data class CommunityPoint(val lat: Double, val lon: Double, val confidence: Double, val reports: Int, val imu: Boolean, val severity: Double)
+    data class CommunityPoint(val lat: Double, val lon: Double, val confidence: Double, val reports: Int, val imu: Boolean, val severity: Double,
+                           val confirmed: Boolean = false, val users: Int = 1, val radiusM: Double = 0.0, val locClass: String = "")
     data class Stats(val myTrips: Int, val myKm: Double, val myPotholes: Int, val kmWeek: Double, val potholesWeek: Int,
                      val commPotholes: Int, val commTrips: Int, val commUsers: Int, val commKm: Double)
     data class Job(val status: String, val progress: Double, val found: Int, val tripId: Int?, val potholes: Int?, val error: String)
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.MINUTES)      // big videos on slow Wi-Fi
         .readTimeout(5, TimeUnit.MINUTES)
@@ -57,7 +60,7 @@ object Api {
     private fun check(r: Response) {
         if (r.isSuccessful) return
         val txt = r.body?.string().orEmpty()
-        val msg = try { JSONObject(txt).getString("detail") } catch (e: Exception) { "Server error (HTTP ${r.code})" }
+        val msg = if (r.code >= 500 || r.code == 422) "Request failed (HTTP ${r.code})" else try { JSONObject(txt).getString("detail") } catch (e: Exception) { "Server error (HTTP ${r.code})" }
         throw ApiException(r.code, msg)
     }
 
@@ -68,8 +71,8 @@ object Api {
     private fun JSONObject.dbl(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)
 
     // ---------------------------------------------------------------- account
-    fun health(base: String): Boolean = try {
-        quick.newCall(Request.Builder().url(base.trim().trimEnd('/') + "/api/health").build()).execute().use { it.isSuccessful }
+    fun health(): Boolean = try {
+        quick.newCall(Request.Builder().url(url("/api/health")).build()).execute().use { it.isSuccessful }
     } catch (e: Exception) { false }
 
     fun login(user: String, pass: String) {
@@ -78,7 +81,28 @@ object Api {
             check(r)
             val j = JSONObject(r.body!!.string())
             Session.signIn(j.getString("token"), j.optString("username", user.trim()), j.optString("role", "user"))
+            Session.setConsent(j.optBoolean("consent_ok", false), j.optString("consent_version", ""))
         }
+    }
+
+    /** Asks the server whether this user has accepted the CURRENT privacy notice (it changes when the notice text changes). */
+    fun refreshMe() {
+        val j = JSONObject(getJson("/api/me"))
+        Session.setConsent(j.optBoolean("consent_ok", false), j.optString("consent_version", ""))
+    }
+
+    /** The user pressed "I agree" on the privacy notice. */
+    fun acceptConsent() {
+        refreshMe()
+        if (Session.consentVersion != Session.NOTICE) throw ApiException(409, "Update RoadPulse to review the latest notice.")
+        val body = FormBody.Builder().add("version", Session.NOTICE).build()
+        quick.newCall(authed("/api/consent").post(body).build()).execute().use { check(it) }
+        Session.setConsent(true, Session.consentVersion)
+    }
+
+    /** "Delete my data": the server erases the account, all trips, all detections and all snapshots. */
+    fun deleteAccount() {
+        quick.newCall(authed("/api/me").delete().build()).execute().use { check(it) }
     }
 
     fun register(user: String, pass: String) {
@@ -107,7 +131,7 @@ object Api {
     }
 
     /** Sends one recording. Returns the server's job id. onProgress gets 0..1 for the video part. */
-    fun upload(t: LocalTrip, onProgress: (Float) -> Unit): String {
+    fun upload(t: LocalTrip, token: String, onProgress: (Float) -> Unit): String {
         val m = t.meta()
         val gps = t.gpsFile()
         val bumps = t.bumps
@@ -120,15 +144,16 @@ object Api {
         if (bumps.exists() && bumps.length() > 40) b.addFormDataPart("imu_file", bumps.name, bumps.asRequestBody("text/csv".toMediaType()))
         if (gps != null) b.addFormDataPart("gps", gps.name, gps.asRequestBody("text/csv".toMediaType()))
         b.addFormDataPart("video", t.video.name, ProgressBody(t.video, "video/mp4".toMediaType()) { s, tot -> onProgress(s.toFloat() / tot) })
-        val req = authed("/api/trips").post(b.build()).build()
+        val req = authed("/api/trips").header("Authorization", "Bearer $token").post(b.build()).build()
         client.newCall(req).execute().use { r -> check(r); return JSONObject(r.body!!.string()).getString("job_id") }
     }
 
-    fun job(id: String): Job {
-        val j = JSONObject(getJson("/api/jobs/$id"))
+    fun job(id: String, token: String): Job {
+        val request = authed("/api/jobs/$id").header("Authorization", "Bearer $token").build()
+        val j = quick.newCall(request).execute().use { check(it); JSONObject(it.body!!.string()) }
         return Job(j.optString("status"), j.optDouble("progress", 0.0), j.optInt("found"),
             if (j.isNull("trip_id")) null else j.optInt("trip_id"), if (j.isNull("potholes")) null else j.optInt("potholes"),
-            if (j.isNull("error")) "" else j.optString("error"))
+            if (j.isNull("error")) "" else "Analysis failed. Check the video and GPS data.")
     }
 
     // ---------------------------------------------------------------- read
@@ -147,7 +172,8 @@ object Api {
         val ps = List(arr.length()) { i ->
             val p = arr.getJSONObject(i)
             Pothole(p.getInt("n"), p.dbl("lat"), p.dbl("lon"), p.optString("video_time"), p.optString("local_time"),
-                p.optDouble("confidence"), p.optString("source"), p.optInt("imu_confirmed") == 1, p.dbl("severity"), p.optString("gps_quality"))
+                p.optDouble("confidence"), p.optString("source"), p.optInt("imu_confirmed") == 1, p.dbl("severity"), p.optString("gps_quality"),
+                p.optString("loc_class"), p.dbl("loc_radius_m"))
         }
         return TripDetail(trip(o), ps)
     }
@@ -163,7 +189,8 @@ object Api {
     fun community(): List<CommunityPoint> {
         val arr = JSONArray(getJson("/api/community"))
         return List(arr.length()) { val o = arr.getJSONObject(it)
-            CommunityPoint(o.getDouble("lat"), o.getDouble("lon"), o.optDouble("confidence"), o.optInt("reports", 1), o.optBoolean("imu"), o.optDouble("severity", 0.0)) }
+            CommunityPoint(o.getDouble("lat"), o.getDouble("lon"), o.optDouble("confidence"), o.optInt("reports", 1), o.optBoolean("imu"), o.optDouble("severity", 0.0),
+                o.optBoolean("confirmed"), o.optInt("users", 1), o.optDouble("radius_m", 0.0), o.optString("loc_class")) }
     }
 
     fun stats(): Stats {

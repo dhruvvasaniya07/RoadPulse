@@ -67,7 +67,7 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
             item {
                 Card1(Modifier.fillMaxWidth(), shape = RpShape.md, padding = 12.dp) {
                     Column {
-                        SwitchRow("Upload on Wi-Fi only", "Uploads wait until you are on Wi-Fi.", wifi) { wifi = it; Prefs.wifiOnly = it }
+                        SwitchRow("Upload on Wi-Fi only", "Uses unmetered networks for new uploads.", wifi) { wifi = it; Prefs.wifiOnly = it }
                         Spacer(Modifier.height(4.dp))
                         OutlinePill("Import dashcam video", { importing = true }, Modifier.fillMaxWidth(), icon = R.drawable.ic_download)
                     }
@@ -92,7 +92,7 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
             title = { Txt("Delete this recording?", RpT.headlineSm) },
             text = { Txt("The video and GPS file are removed from this phone${if (r.st.status == "done") "" else " and it will not be analysed"}.", RpT.bodyMd, rp.onSurfaceVariant) },
             confirmButton = { TextButton({
-                WorkManager.getInstance(ctx).cancelUniqueWork("upload_${r.trip.name}")
+                WorkManager.getInstance(ctx).cancelUniqueWork("upload_${r.trip.dir.name}_${r.trip.name}")
                 r.trip.delete(); deleting = null
             }) { Text("Delete", color = rp.error) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = rp.onSurfaceVariant) } },
@@ -349,6 +349,7 @@ fun TripsScreen(serverOk: Boolean?, onBell: () -> Unit, onOpenTrip: (Int) -> Uni
                             }
                             TextAction("Sign out", { Session.signOut() }, icon = R.drawable.ic_logout, color = rp.error)
                         }
+                        PrivacyActions()
                         Txt("Appearance", RpT.labelMd, rp.onSurfaceVariant)
                         ChipRow { listOf("System", "Light", "Dark").forEachIndexed { i, n -> Chip(n, theme == i, { onTheme(i) }) } }
                         Txt("RoadPulse ${AppConfig.VERSION_LABEL}", RpT.labelSm, rp.onSurfaceVariant)

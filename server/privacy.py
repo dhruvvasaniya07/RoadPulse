@@ -55,13 +55,51 @@ def _pixelate(img, x1, y1, x2, y2, blocks=8):
 
 def _haar_cascades():
     global _haar
-    if _haar is None:
-        if not hasattr(cv2, "CascadeClassifier"):
-            _haar = []
-        else:
-            base = getattr(cv2.data, "haarcascades", "") if hasattr(cv2, "data") else ""
-            names = ("haarcascade_frontalface_default.xml", "haarcascade_russian_plate_number.xml")
-            _haar = [cc for cc in (cv2.CascadeClassifier(base + n) for n in names) if not cc.empty()]
+
+    if _haar is not None:
+        return _haar
+
+    _haar = []
+
+    classifier = getattr(cv2, "CascadeClassifier", None)
+
+    if classifier is None:
+        print("privacy: Haar unavailable in this OpenCV build")
+        return _haar
+
+    base = getattr(
+        getattr(cv2, "data", None),
+        "haarcascades",
+        ""
+    )
+
+    if not base:
+        return _haar
+
+    names = (
+        "haarcascade_frontalface_default.xml",
+        "haarcascade_russian_plate_number.xml"
+    )
+
+    try:
+        for name in names:
+            path = os.path.join(base, name)
+
+            if not os.path.isfile(path):
+                continue
+
+            cc = classifier(path)
+
+            if not cc.empty():
+                _haar.append(cc)
+
+    except Exception as ex:
+        print("privacy: Haar initialization failed:", ex)
+        _haar = []
+
+    if len(_haar) != len(names):
+        _haar = []
+
     return _haar
 
 
@@ -100,13 +138,41 @@ def regions_to_blur(img) -> list[tuple[int, int, int, int]]:
     return out
 
 
+def _full_blur(img):
+    """Strong full-image anonymization when detection fails."""
+    h, w = img.shape[:2]
+
+    small = cv2.resize(
+        img, (4, 4),
+        interpolation=cv2.INTER_AREA
+    )
+
+    out = cv2.resize(
+        small, (w, h),
+        interpolation=cv2.INTER_LINEAR
+    )
+
+    return cv2.GaussianBlur(
+        out, (0, 0),
+        max(2.0, max(h, w) / 20.0)
+    )
+
+
 def blur_snapshot(img: np.ndarray) -> np.ndarray:
-    """Return a copy of the BGR image with people's heads and vehicle plate bands pixelated.
-    Fails closed: if no detector can run at all, the whole picture is blurred instead of being saved readable."""
-    if engine() == "none":
-        print("privacy: no detector available - snapshot fully blurred")
-        return cv2.GaussianBlur(img, (0, 0), max(img.shape[:2]) / 40.0)
-    out = img.copy()
-    for (x1, y1, x2, y2) in regions_to_blur(img):
-        _pixelate(out, x1, y1, x2, y2)
-    return out
+    """Anonymize snapshots and fail closed on detector errors."""
+
+    try:
+        if engine() == "none":
+            print("privacy: no detector - full image blur")
+            return _full_blur(img)
+
+        out = img.copy()
+
+        for (x1, y1, x2, y2) in regions_to_blur(img):
+            _pixelate(out, x1, y1, x2, y2)
+
+        return out
+
+    except Exception as ex:
+        print("privacy: detector failed - full image blur:", ex)
+        return _full_blur(img)

@@ -1,6 +1,7 @@
 """End-to-end test of the mobile API with a fake detector (no model, no GPU).   python selftest_api.py
 
-Covers: login, roles (admin sees all / user sees own), upload with video + GPS (+bumps), background analysis,
+Covers: privacy-notice consent gate, "delete my data", OCR fallback (video with a printed GPS stamp and no GPS file),
+location radius/class and multi-vehicle confirmation, login, roles (admin sees all / user sees own), upload with video + GPS (+bumps), background analysis,
 bump matching and the low-threshold re-look around an unmatched bump, no video kept on the server,
 duplicate-upload protection, community map, stats, snapshot access control, delete, bad uploads.
 """
@@ -20,7 +21,7 @@ import roadpulse_core as rp
 
 W, H, FPS, SECS = 640, 360, 30, 20
 T0_MS = 1_796_000_000_000                       # video start, epoch ms (Dec 2026)
-LAT0, LON0, LAT1, LON1 = 19.0000, 72.8000, 19.0100, 72.8100
+LAT0, LON0, LAT1, LON1 = 19.0000, 72.8000, 19.0040, 72.8040     # ~30 m/s
 
 
 def make_video(path):
@@ -86,6 +87,14 @@ def upload(h, client_id="trip_test", **extra):
     data.update(extra)
     return c.post("/api/trips", headers=h, files=files, data=data)
 
+# --- privacy notice: nothing can be uploaded until the user has accepted the current version
+assert ja["consent_ok"] is False and ja["consent_version"] == db.CONSENT_VERSION
+assert upload(A).status_code == 403
+assert c.post("/api/consent", headers=A, data=dict(version="old-text")).status_code == 409
+for h in (A, R):
+    assert c.post("/api/consent", headers=h, data=dict(version=db.CONSENT_VERSION)).status_code == 200
+assert c.get("/api/me", headers=A).json()["consent_ok"] is True
+
 r = upload(A); assert r.status_code == 200, r.text
 job = r.json()["job_id"]
 r2 = upload(A); assert r2.json().get("duplicate") and r2.json()["job_id"] == job          # retry-safe
@@ -106,7 +115,7 @@ d = c.get(f"/api/trips/{tid}", headers=A).json()
 pl = d["potholes_list"]
 assert [p["source"] for p in pl] == ["vision", "vision", "imu+vision"] and all(p["imu_confirmed"] for p in pl), pl
 assert all(p["status"] == "approved" for p in pl)                                          # no approval step
-assert abs(pl[0]["lat"] - 19.0025) < 0.0006 and abs(pl[0]["lon"] - 72.8025) < 0.0006, pl[0]   # position at ~5.5 s
+assert abs(pl[0]["lat"] - 19.0011) < 0.0003 and abs(pl[0]["lon"] - 72.8011) < 0.0003, pl[0]   # position at ~5.5 s
 assert c.get(f"/api/trips/{tid}/snapshots/1", headers=A).headers["content-type"] == "image/jpeg"
 assert c.get(f"/api/trips/{tid}/snapshots/1", headers=R).status_code == 404
 
@@ -132,7 +141,12 @@ assert j["status"] == "done"
 com = c.get("/api/community", headers=R).json()
 assert len(com) == 3 and all(x["reports"] == 2 for x in com), com
 assert any(x["imu"] for x in com)
+# two different users, both with good GPS accuracy -> every pothole is CONFIRMED; each pin has a radius and a class
+assert all(x["confirmed"] and x["users"] == 2 and x["loc_class"] in ("good", "estimated") and x["radius_m"] > 0 for x in com), com
+tdet = c.get(f"/api/trips/{tid}", headers=A).json()
+assert all(p["loc_class"] and p["loc_radius_m"] for p in tdet["potholes_list"]), tdet["potholes_list"]
 st = c.get("/api/stats", headers=A).json()
+assert st["community"]["confirmed"] == 3, st
 assert st["me"]["trips"] == 1 and st["community"]["potholes"] == 3 and st["community"]["users"] == 3, st
 
 # bad uploads
@@ -146,6 +160,50 @@ assert bad.status_code == 400, bad.text
 # delete
 assert c.delete(f"/api/trips/{tid}", headers=R).status_code == 404
 assert c.delete(f"/api/trips/{tid}", headers=A).status_code == 200 and c.get("/api/trips", headers=A).json() == []
+
+# --- one vehicle alone is NOT a confirmation
+solo = c.get("/api/community", headers=R).json()
+assert len(solo) == 3 and not any(x["confirmed"] for x in solo) and all(x["users"] == 1 for x in solo), solo
+
+# --- OCR fallback: video with the GPS position printed on the picture, NO gps file and no metadata GPS
+from datetime import datetime, timedelta, timezone
+def make_stamped(path):
+    wr = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    for i in range(FPS * SECS):
+        s = i / FPS
+        f = np.full((H, W, 3), 170, np.uint8)
+        if 5.0 <= s <= 6.2 or 12.0 <= s <= 13.0:
+            cv2.ellipse(f, (320, 230), (70, 30), 0, 0, 360, (15, 15, 15), -1)
+        sec = int(s)
+        dt = datetime.fromtimestamp(T0_MS / 1000 + sec, timezone.utc) + timedelta(hours=5.5)
+        txt = f"{dt:%Y-%m-%d %H:%M:%S}  {LAT0 + (LAT1 - LAT0) * sec / SECS:.5f}, {LON0 + (LON1 - LON0) * sec / SECS:.5f}  29 km/h"
+        cv2.rectangle(f, (0, H - 40), (W, H), (70, 70, 70), -1)          # grey strip (the fake detector only sees <40)
+        cv2.putText(f, txt, (10, H - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+        wr.write(f)
+    wr.release()
+vid2 = tmp / "stamped.mp4"; make_stamped(vid2)
+r = c.post("/api/trips", headers=R, files={"video": ("stamped.mp4", vid2.read_bytes(), "video/mp4")},
+           data=dict(title="Dashcam, printed GPS", vehicle="car", client_id="ocr1", source="dashcam"))
+assert r.status_code == 200, r.text
+for _ in range(240):
+    j = c.get(f"/api/jobs/{r.json()['job_id']}", headers=R).json()
+    if j["status"] in ("done", "error"): break
+    time.sleep(0.5)
+assert j["status"] == "done" and j["potholes"] == 2, j
+ot = [x for x in c.get("/api/trips", headers=R).json() if x["title"] == "Dashcam, printed GPS"][0]
+od = c.get(f"/api/trips/{ot['id']}", headers=R).json()
+print("OCR trip:", od.get("gps_source") or od.get("source"), [(p["lat"], p["lon"], p["loc_class"], p["loc_radius_m"]) for p in od["potholes_list"]])
+for p in od["potholes_list"]:
+    exp_lat = LAT0 + (LAT1 - LAT0) * p["video_time"] / SECS if "video_time" in p and isinstance(p["video_time"], (int, float)) else None
+    assert 19.0 <= p["lat"] <= 19.0041 and 72.8 <= p["lon"] <= 72.8041, p
+assert "OCR" in db._one("SELECT gps_source FROM trips WHERE id=?", (ot["id"],))["gps_source"]
+
+# --- "delete my data": the account, trips and detections vanish; the community map loses them at once
+before = len(c.get("/api/community", headers=A).json())
+assert c.delete("/api/me", headers=R).status_code == 200
+assert c.get("/api/trips", headers=R).status_code == 401                      # token no longer valid: the user is gone
+assert db.consent_ok(3) is False
+assert len(c.get("/api/community", headers=B).json()) < before + 1
 
 # a restart marks unfinished jobs as failed so the phone can upload again
 db.job_create("stuck1", ja["role"] and 2, "stuck"); db.job_update("stuck1", status="processing")

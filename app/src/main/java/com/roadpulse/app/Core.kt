@@ -16,7 +16,9 @@ import kotlin.math.abs
 object AppConfig {
     /** Fixed RoadPulse cloud endpoint for every installation. */
     const val DEFAULT_SERVER = "https://roadpulse-dhruv.indiasouthcentral.cloudapp.azure.com"
-    const val VERSION_LABEL = "v2.0"
+    const val VERSION_LABEL = "v2.1"
+    /** Shown on the privacy notice. Put a real address your team reads before you give the app to other people. */
+    val PRIVACY_CONTACT = BuildConfig.PRIVACY_CONTACT.ifBlank { "Contact pending (test build)" }
 }
 
 /** Small settings store (SharedPreferences). */
@@ -34,6 +36,8 @@ object Prefs {
     var token: String get() = str("token", ""); set(v) = put("token", v)
     var username: String get() = str("username", ""); set(v) = put("username", v)
     var role: String get() = str("role", "user"); set(v) = put("role", v)
+    var notice: String get() = str("notice", ""); set(v) = put("notice", v)
+    var consentOk: Boolean get() = bool("consentOk", false); set(v) = put("consentOk", v)   // accepted the current privacy notice
     var vehicle: String get() = str("vehicle", VehicleType.CAR.id); set(v) = put("vehicle", v)
     var vehicleName: String get() = str("vehicleName", ""); set(v) = put("vehicleName", v)
     var segmentMinutes: Int get() = sp.getInt("segmentMinutes", 2); set(v) = sp.edit().putInt("segmentMinutes", v).apply()
@@ -50,15 +54,25 @@ object Session {
     var token by mutableStateOf("")
     var username by mutableStateOf("")
     var role by mutableStateOf("user")
+    var consentOk by mutableStateOf(false)
+    var consentVersion by mutableStateOf("")
     val loggedIn: Boolean get() = token.isNotEmpty()
     val isAdmin: Boolean get() = role == "admin"
 
-    fun load() { token = Prefs.token; username = Prefs.username; role = Prefs.role }
+    fun load() { token = Prefs.token; username = Prefs.username; role = Prefs.role; consentVersion = Prefs.notice; consentOk = Prefs.consentOk && consentVersion == NOTICE }
+    const val NOTICE = "2026-12-v1"
+    fun setConsent(ok: Boolean, version: String) {
+        consentVersion = version
+        consentOk = ok && version == NOTICE
+        Prefs.notice = version
+        Prefs.consentOk = consentOk
+    }
     fun signIn(t: String, u: String, r: String) {
+        setConsent(false, "")
         Prefs.token = t; Prefs.username = u; Prefs.role = r
         token = t; username = u; role = r
     }
-    fun signOut() { Prefs.token = ""; token = "" }
+    fun signOut() { Prefs.token = ""; token = ""; setConsent(false, ""); username = ""; Prefs.username = ""; role = "user"; Prefs.role = "user" }
 }
 
 /** One counter the screens watch: it goes up whenever a recording or its upload state changes on disk. */

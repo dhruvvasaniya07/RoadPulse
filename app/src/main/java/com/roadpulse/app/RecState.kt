@@ -23,6 +23,7 @@ object RecState {
     var calibrated by mutableStateOf(false)
     var vehicle by mutableStateOf(VehicleType.CAR)
     var error by mutableStateOf<String?>(null)
+    var drActive by mutableStateOf(false)               // true while the position is being estimated (GPS silent)
 
     // read by the video overlay thread, so plain volatile fields
     @Volatile var lat: Double = Double.NaN
@@ -31,7 +32,7 @@ object RecState {
 
     fun reset(v: VehicleType) {
         elapsedSec = 0; fixes = 0; accuracyM = -1f; speedKmh = 0f; bumps = 0; part = 0
-        calibrationPct = 0; calibrated = false; vehicle = v; error = null
+        calibrationPct = 0; calibrated = false; vehicle = v; error = null; drActive = false
         lat = Double.NaN; lon = Double.NaN; speedMs = 0f
     }
 

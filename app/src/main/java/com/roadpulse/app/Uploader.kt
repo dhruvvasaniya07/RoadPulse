@@ -21,17 +21,19 @@ import java.util.concurrent.TimeUnit
 
 object Uploader {
     fun enqueue(ctx: Context, trip: LocalTrip, replace: Boolean = false) {
+        val owner = tripOwner(Session.token) ?: return
+        if (!Session.consentOk || trip.dir.name != owner) return
         val st = trip.state()
         if (st.status == "done") return
         if (st.status == "not_uploaded" || st.status == "error") trip.saveState(st.copy(status = "queued", error = ""))
         val net = if (Prefs.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val req = OneTimeWorkRequestBuilder<UploadWorker>()
-            .setInputData(workDataOf("name" to trip.name))
+            .setInputData(workDataOf("owner" to owner, "name" to trip.name))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(net).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .addTag("upload").build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork("upload_${trip.name}", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
+        WorkManager.getInstance(ctx).enqueueUniqueWork("upload_${owner}_${trip.name}", if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
     }
 
     /** Try again from scratch (after a failure the server already reported). */
@@ -53,7 +55,10 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     override suspend fun doWork(): Result {
         val name = inputData.getString("name") ?: return Result.failure()
-        val trip = LocalTrip(tripsDir(applicationContext), name)
+        val token = Session.token
+        val owner = tripOwner(token) ?: return Result.failure()
+        if (owner != inputData.getString("owner") || !Session.consentOk) return Result.failure()
+        val trip = LocalTrip(tripsDir(applicationContext, owner), name)
         if (!trip.video.exists()) return Result.success()
         if (!Session.loggedIn) {
             trip.saveState(trip.state().copy(status = "error", error = "Sign in to upload this trip."))
@@ -68,7 +73,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     st = TripState(status = "uploading", progress = 0f)
                     trip.saveState(st)
                     var last = 0L
-                    val job = Api.upload(trip) { p ->
+                    val job = Api.upload(trip, token) { p ->
                         val now = SystemClock.elapsedRealtime()
                         if (now - last > 800) { last = now; trip.saveState(st.copy(progress = p)) }
                     }
@@ -76,7 +81,8 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     trip.saveState(st)
                 }
                 while (true) {
-                    val j = try { Api.job(st.jobId) } catch (e: ApiException) {
+                    if (Session.token != token || !Session.consentOk) return@withContext Result.failure()
+                    val j = try { Api.job(st.jobId, token) } catch (e: ApiException) {
                         if (e.code == 404) { trip.saveState(TripState(status = "error", error = "The server forgot this upload. Tap Retry.")); return@withContext Result.failure() }
                         throw e
                     }
@@ -103,7 +109,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
         } catch (e: ApiException) {
             if (e.code == 401) {
-                Session.signOut()
+                if (Session.token == token) Session.signOut()
                 trip.saveState(TripState(status = "error", error = "Your session ended. Sign in and tap Retry."))
                 Result.failure()
             } else if (e.code in 500..599 || e.code == 408 || e.code == 429) {

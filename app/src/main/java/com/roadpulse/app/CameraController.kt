@@ -1,6 +1,8 @@
 package com.roadpulse.app
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.graphics.Color as AColor
 import android.graphics.Paint
 import android.graphics.PorterDuff
@@ -32,17 +34,17 @@ import java.util.concurrent.Executor
  * Either way a dashcam-style stamp (time, GPS position, speed) is burned into the recorded video only.
  */
 object CameraController {
-    @Volatile var videoCapture: VideoCapture<Recorder>? = null
+    var videoCapture by androidx.compose.runtime.mutableStateOf<VideoCapture<Recorder>?>(null)
         private set
-    private var provider: ProcessCameraProvider? = null
+    private var provider: java.lang.ref.WeakReference<ProcessCameraProvider>? = null
     private var preview: Preview? = null
     private var overlayThread: HandlerThread? = null
-    private var viewRef: PreviewView? = null
+    private var viewRef: java.lang.ref.WeakReference<PreviewView>? = null
     private val direct = Executor { it.run() }
 
     /** The picture on screen. Pass null when the screen is gone: a dummy surface keeps the camera session healthy. */
     fun attach(view: PreviewView?) {
-        viewRef = view
+        viewRef = view?.let { java.lang.ref.WeakReference(it) }
         val p = preview ?: return
         if (view != null) p.setSurfaceProvider(view.surfaceProvider) else p.setSurfaceProvider(direct, ::dummySurface)
     }
@@ -54,12 +56,17 @@ object CameraController {
         req.provideSurface(s, direct) { s.release(); tex.release() }
     }
 
+    private var binding = 0
+
     fun bind(ctx: Context, owner: LifecycleOwner, onBound: (() -> Unit)? = null) {
-        val future = ProcessCameraProvider.getInstance(ctx)
+        val request = ++binding
+        videoCapture = null
+        val future = ProcessCameraProvider.getInstance(ctx.applicationContext)
         future.addListener({
+            if (request != binding) return@addListener
             try {
                 val p = future.get()
-                provider = p
+                provider = java.lang.ref.WeakReference(p)
                 val pv = Preview.Builder().build()
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
@@ -69,13 +76,28 @@ object CameraController {
                 overlayThread?.quitSafely()
                 val thread = HandlerThread("rp-overlay").apply { start() }
                 overlayThread = thread
-                val fx = OverlayEffect(CameraEffect.VIDEO_CAPTURE, 0, Handler(thread.looper)) { it.printStackTrace() }
+                val fx = OverlayEffect(CameraEffect.VIDEO_CAPTURE, 0, Handler(thread.looper)) { RecState.error = "The video overlay failed." }
                 val paint = Paint().apply { color = AColor.WHITE; isAntiAlias = true; setShadowLayer(4f, 2f, 2f, AColor.BLACK) }
                 fx.setOnDrawListener { frame ->
                     val c = frame.overlayCanvas
                     c.drawColor(AColor.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                    paint.textSize = frame.size.width / 28f
-                    c.drawText(RecState.stampText(), 24f, frame.size.height - 24f, paint)
+                    // CameraX supplies sensor-oriented pixels. Undo the playback rotation
+                    // for the stamp and fit the full text inside the visible video crop.
+                    val crop = frame.cropRect
+                    val quarterTurn = frame.rotationDegrees % 180 != 0
+                    val width = (if (quarterTurn) crop.height() else crop.width()).toFloat()
+                    val height = (if (quarterTurn) crop.width() else crop.height()).toFloat()
+                    val stamp = RecState.stampText()
+                    val margin = width * 0.025f
+                    paint.textSize = width / 28f
+                    if (paint.measureText(stamp) > width - 2 * margin) {
+                        paint.textSize *= (width - 2 * margin) / paint.measureText(stamp)
+                    }
+                    val saved = c.save()
+                    c.translate(crop.exactCenterX(), crop.exactCenterY())
+                    c.rotate(-frame.rotationDegrees.toFloat())
+                    c.drawText(stamp, margin - width / 2, height / 2 - margin - paint.descent(), paint)
+                    c.restoreToCount(saved)
                     true
                 }
                 val group = UseCaseGroup.Builder().addUseCase(pv).addUseCase(vc).addEffect(fx).build()
@@ -83,7 +105,7 @@ object CameraController {
                 p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group)
                 preview = pv
                 videoCapture = vc
-                attach(viewRef)
+                attach(viewRef?.get())
                 onBound?.invoke()
             } catch (e: Exception) {
                 RecState.error = "Camera problem: ${e.message}"
@@ -92,7 +114,8 @@ object CameraController {
     }
 
     fun unbind() {
-        try { provider?.unbindAll() } catch (_: Exception) { }
+        binding++
+        try { provider?.get()?.unbindAll() } catch (_: Exception) { }
         videoCapture = null
         preview = null
         overlayThread?.quitSafely(); overlayThread = null

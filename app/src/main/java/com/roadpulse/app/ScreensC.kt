@@ -32,6 +32,7 @@ import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.TilesOverlay
 import java.io.File
 
@@ -125,6 +126,7 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Tag("${(p.confidence * 100).toInt()}%", rp.warningContainer, rp.onWarningContainer)
                                         if (p.imuConfirmed) Tag(if (p.source == "imu+vision") "Bump + video" else "Bump confirmed", rp.secondaryContainer, rp.onSecondaryContainer)
+                                        if (p.locClass.isNotBlank()) Tag(locLabel(p.locClass, p.locRadiusM), if (p.locClass == "good") rp.surfaceHigh else rp.warningContainer, if (p.locClass == "good") rp.onSurfaceVariant else rp.onWarningContainer)
                                     }
                                     if (p.localTime.isNotBlank()) Txt(p.localTime, RpT.labelSm, rp.onSurfaceVariant)
                                 }
@@ -158,7 +160,7 @@ private fun Mini(modifier: Modifier, label: String, value: String) {
 }
 
 // =====================================================================================================  MAP
-class MapPt(val lat: Double, val lon: Double, val kind: Int, val title: String, val snippet: String)   // kind 0 normal, 1 bump-confirmed, 2 hot spot
+class MapPt(val lat: Double, val lon: Double, val kind: Int, val title: String, val snippet: String, val radiusM: Double = 0.0)   // kind 0 normal, 1 bump-confirmed, 2 hot spot
 class MapRequest(val title: String, val points: List<MapPt>?)                                           // points == null: load the community map
 
 @Composable
@@ -174,8 +176,10 @@ fun MapScreen(req: MapRequest, serverOk: Boolean?, onBell: () -> Unit, onBack: (
             try {
                 points = withContext(Dispatchers.IO) {
                     Api.community().map {
-                        MapPt(it.lat, it.lon, if (it.reports >= 3) 2 else if (it.imu || it.reports == 2) 1 else 0,
-                            "${it.reports} report${if (it.reports == 1) "" else "s"}", "Confidence ${(it.confidence * 100).toInt()}%" + if (it.imu) " · bump confirmed" else "")
+                        MapPt(it.lat, it.lon, if (it.confirmed) 2 else if (it.imu || it.reports >= 2) 1 else 0,
+                            if (it.confirmed) "Confirmed by ${it.users} vehicles" else "${it.reports} report${if (it.reports == 1) "" else "s"} · not yet confirmed",
+                            "Confidence ${(it.confidence * 100).toInt()}%" + (if (it.imu) " · bump confirmed" else "") +
+                                (if (it.locClass.isNotBlank()) " · " + locLabel(it.locClass, it.radiusM) else ""), it.radiusM)
                     }
                 }
             } catch (e: Exception) { err = friendlyError(e); points = emptyList() }
@@ -200,9 +204,16 @@ fun MapScreen(req: MapRequest, serverOk: Boolean?, onBell: () -> Unit, onBack: (
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { map }, modifier = Modifier.fillMaxSize(), update = { m ->
                 m.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null)
-                m.overlays.removeAll { it is Marker }
+                m.overlays.removeAll { it is Marker || it is Polygon }
                 val pts = points.orEmpty()
                 val density = ctx.resources.displayMetrics.density
+                pts.forEach { p ->                                   // shaded circle = how far the true position may be (only when not "good")
+                    if (p.radiusM > 20.0) m.overlays.add(Polygon(m).apply {
+                        this.points = Polygon.pointsAsCircle(GeoPoint(p.lat, p.lon), p.radiusM)
+                        fillPaint.color = 0x22C77A1E
+                        outlinePaint.color = 0x99C77A1E.toInt(); outlinePaint.strokeWidth = 1.5f * density
+                    })
+                }
                 pts.forEach { p ->
                     val d = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
@@ -229,7 +240,8 @@ fun MapScreen(req: MapRequest, serverOk: Boolean?, onBell: () -> Unit, onBack: (
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = rp.secondary); Spacer(Modifier.width(8.dp)); Txt("Loading…", RpT.labelMd)
                 } else Txt("${points!!.size} pothole spot${if (points!!.size == 1) "" else "s"}", RpT.titleSm)
                 if (err != null) Txt(err!!, RpT.bodySm, rp.error)
-                LegendDot(0xFFE3A857, "Seen once"); LegendDot(0xFFC77A1E, "Bump-confirmed or seen twice"); LegendDot(0xFFBA1A1A, "Reported 3+ times")
+                LegendDot(0xFFE3A857, "Seen once"); LegendDot(0xFFC77A1E, "Bump-confirmed or reported again"); LegendDot(0xFFBA1A1A, "Confirmed by 2+ vehicles")
+                Txt("Shaded circle: the position is uncertain", RpT.labelSm, rp.onSurfaceVariant)
                 Txt("Map © OpenStreetMap contributors", RpT.labelSm, rp.onSurfaceVariant)
             }
         }

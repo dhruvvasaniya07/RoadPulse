@@ -64,6 +64,7 @@ class RecordingService : LifecycleService() {
     private var segIndex = 0
     private var segTicks = 0
     private var segLenSec = 120
+    private lateinit var recordingDir: File
     private var session = ""
     private var keptParts = 0
     private var detector = BumpDetector(VehicleType.CAR)
@@ -79,6 +80,11 @@ class RecordingService : LifecycleService() {
     private val sm by lazy { getSystemService(SensorManager::class.java) }
     private val gravity = FloatArray(3)
 
+    // dead reckoning: keeps the track going for up to 30 s when the satellites drop out (tunnel, flyover, tall buildings)
+    private var dr = DeadReckoner()
+    private val drGrav = FloatArray(3)
+    private var haveGrav = false
+
     // ------------------------------------------------------------------ lifecycle
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -93,13 +99,20 @@ class RecordingService : LifecycleService() {
 
     private fun startSession() {
         if (RecState.recording) return
+        if (!Session.loggedIn || !Session.consentOk || tripOwner(Session.token) == null) {
+            stopSelf()
+            return
+        }
+        recordingDir = tripsDir(this)
         val v = VehicleType.fromId(Prefs.vehicle)
         RecState.reset(v)
         Notifs.channels(this)
         val n = Notifs.recording(this, "Starting…")
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 startForeground(Notifs.ID_REC, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else if (Build.VERSION.SDK_INT == 29) {
+                startForeground(Notifs.ID_REC, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             } else startForeground(Notifs.ID_REC, n)
         } catch (e: Exception) {
             RecState.error = "Could not start recording: ${e.message}"
@@ -107,6 +120,7 @@ class RecordingService : LifecycleService() {
         }
         RecState.recording = true            // from now on the screen stops using the camera; this service owns it
         detector = BumpDetector(v)
+        dr = DeadReckoner(); haveGrav = false
         segLenSec = Prefs.segmentMinutes.coerceIn(1, 10) * 60
         stopping = false; rollover = false; finished = false; segIndex = 0; keptParts = 0
         session = "trip_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -153,9 +167,11 @@ class RecordingService : LifecycleService() {
     private val tick = object : Runnable {
         override fun run() {
             if (!RecState.recording || finished) return
+            if (!Session.consentOk || tripOwner(Session.token) != recordingDir.name) { stopSession(); return }
             RecState.elapsedSec++; segTicks++
             RecState.calibrationPct = detector.calibrationPercent
             RecState.calibrated = detector.calibrated
+            emitDeadReckoning()
             if (segIndex == 0 && RecState.elapsedSec > 12) {              // the camera never started
                 RecState.error = RecState.error ?: "The camera did not start."
                 stopSession(); return
@@ -163,7 +179,7 @@ class RecordingService : LifecycleService() {
             if (segTicks >= segLenSec && !rollover && !stopping && recording != null) { rollover = true; recording?.stop() }
             if (RecState.elapsedSec % 5L == 0L) {
                 getSystemService(NotificationManager::class.java).notify(Notifs.ID_REC,
-                    Notifs.recording(this@RecordingService, "${Fmt.duration(RecState.elapsedSec)} · ${RecState.bumps} bumps · ${RecState.fixes} GPS fixes"))
+                    Notifs.recording(this@RecordingService, "${Fmt.duration(RecState.elapsedSec)} · ${RecState.bumps} bumps · ${RecState.fixes} GPS fixes" + if (RecState.drActive) " · GPS weak, estimating" else ""))
             }
             handler.postDelayed(this, 1000)
         }
@@ -171,12 +187,13 @@ class RecordingService : LifecycleService() {
 
     // ------------------------------------------------------------------ parts
     private fun startSegment() {
+        if (finished || stopping) return
         val vc = CameraController.videoCapture
         if (vc == null) { RecState.error = "Camera not ready."; finishSession(); return }
         segIndex++; RecState.part = segIndex; segTicks = 0
         val name = "${session}_p${"%02d".format(segIndex)}"
-        val dir = tripsDir(this)
-        val gps = BufferedWriter(FileWriter(File(dir, "$name.csv"))).also { it.write("time,lat,lon,speed,accuracy\n") }
+        val dir = recordingDir
+        val gps = BufferedWriter(FileWriter(File(dir, "$name.csv"))).also { it.write("time,lat,lon,speed,accuracy,src\n") }
         val bw = BufferedWriter(FileWriter(File(dir, "$name.bumps.csv"))).also { it.write("time_ms,peak,sigma,speed_kmh\n") }
         lastFixLine?.let { gps.write(it) }                                    // the track starts at the last known position
         val seg = Seg(name, gps, bw)
@@ -196,7 +213,7 @@ class RecordingService : LifecycleService() {
         recording = null
         try { seg.gps.close(); seg.bumps.close() } catch (_: Exception) { }
         cur = null
-        val trip = LocalTrip(tripsDir(this), seg.name)
+        val trip = LocalTrip(recordingDir, seg.name)
         val playable = trip.video.exists() && trip.video.length() > 50_000
         if (ev.hasError() && !playable) {
             trip.delete()
@@ -240,7 +257,9 @@ class RecordingService : LifecycleService() {
     private fun stopLocation() { try { fused.removeLocationUpdates(locCb) } catch (_: Exception) { } }
 
     private fun onFix(l: Location) {
-        val line = "${l.time},${l.latitude},${l.longitude},${l.speed},${l.accuracy}\n"
+        val line = "${l.time},${l.latitude},${l.longitude},${l.speed},${l.accuracy},gps\n"
+        dr.onFix(l.time, l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null, l.accuracy)
+        RecState.drActive = false
         lastFixLine = line; lastLocation = l; lastSpeedMs = l.speed; lastFixElapsed = SystemClock.elapsedRealtime()
         try { cur?.gps?.let { it.write(line); it.flush() } } catch (_: Exception) { }
         RecState.fixes++; RecState.accuracyM = l.accuracy; RecState.speedKmh = l.speed * 3.6f
@@ -267,9 +286,43 @@ class RecordingService : LifecycleService() {
         val s = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (s == null) { RecState.error = "This phone has no motion sensor: bump tagging is off."; return }
         sm.registerListener(sensorCb, s, SensorManager.SENSOR_DELAY_GAME, handler)
+        startDeadReckoning()
     }
 
-    private fun stopSensors() { try { sm.unregisterListener(sensorCb) } catch (_: Exception) { } }
+    private fun stopSensors() {
+        try { sm.unregisterListener(sensorCb) } catch (_: Exception) { }
+        try { sm.unregisterListener(drCb) } catch (_: Exception) { }
+    }
+
+    // ------------------------------------------------------------------ dead reckoning
+    private val drCb = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            when (e.sensor.type) {
+                Sensor.TYPE_GRAVITY -> { drGrav[0] = e.values[0]; drGrav[1] = e.values[1]; drGrav[2] = e.values[2]; haveGrav = true }
+                Sensor.TYPE_ACCELEROMETER -> {                                    // only registered when the phone has no gravity sensor
+                    for (i in 0..2) drGrav[i] = 0.9f * drGrav[i] + 0.1f * e.values[i]
+                    haveGrav = true
+                }
+                Sensor.TYPE_GYROSCOPE -> if (haveGrav) dr.onGyro(System.currentTimeMillis(), e.values[0], e.values[1], e.values[2], drGrav[0], drGrav[1], drGrav[2])
+            }
+        }
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
+
+    private fun startDeadReckoning() {
+        val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return              // no gyroscope: the gap simply stays a gap
+        sm.registerListener(drCb, gyro, SensorManager.SENSOR_DELAY_GAME, handler)
+        val grav = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (grav != null) sm.registerListener(drCb, grav, SensorManager.SENSOR_DELAY_GAME, handler)
+    }
+
+    /** Once a second: if the satellites are silent, write an estimated position marked src=dr (the server treats it as weak). */
+    private fun emitDeadReckoning() {
+        val f = dr.tick(System.currentTimeMillis())
+        RecState.drActive = f != null
+        if (f == null) return
+        try { cur?.gps?.let { it.write("${f.timeMs},${f.lat},${f.lon},${f.speedMs},${f.accM},dr\n"); it.flush() } } catch (_: Exception) { }
+    }
 
     private fun onBump(b: Bump) {
         try {

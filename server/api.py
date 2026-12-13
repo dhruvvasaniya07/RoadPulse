@@ -21,7 +21,7 @@ import shutil
 import tempfile
 import threading
 import time
-import traceback
+import logging
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +31,8 @@ from fastapi.responses import FileResponse
 
 import db
 import imu
+import gpsfix
+import ocr_recovery
 import privacy
 import roadpulse_core as rp
 
@@ -113,10 +115,18 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
     try:
         with _work_lock:
             db.job_update(job_id, status="processing")
-            if gps_path is not None:
-                track = rp.load_gps_file(gps_path.name, gps_path.read_bytes())
-            else:                                               # dashcam with GPS stored inside the video
-                track = rp.parse_exiftool(video_path)
+            if gps_path is not None:                            # phone/dashcam GPS file: filter + smooth + uncertainty
+                track = gpsfix.load_and_refine(gps_path.name, gps_path.read_bytes())
+            else:
+                try:                                            # dashcam with GPS stored inside the video
+                    track = gpsfix.refine_track(rp.parse_exiftool(video_path), source="video metadata GPS + smoothed")
+                except Exception as meta_err:                   # no metadata GPS: read the position printed on the picture
+                    try:
+                        track, ocr_start, rep = ocr_recovery.track_from_video(video_path, tz_hours=TZ_HOURS)
+                        start_epoch = start_epoch or ocr_start
+                        track.source = f"OCR of printed stamp ({rep.get('parsed')}/{rep.get('samples')} frames read)"
+                    except ValueError as ocr_err:
+                        raise ValueError(f"No GPS found. Metadata: {meta_err}. Printed text: {ocr_err}")
             info = rp.video_info(video_path)
             clock = _choose_clock(track, info, start_epoch)
             out = db.TRIPS_DIR / f"u{user['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id[:4]}"
@@ -147,8 +157,8 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
             db.job_update(job_id, status="done", progress=1.0, trip_id=trip_id, potholes=len(res["events"]),
                           found=len(res["events"]))
     except Exception as ex:                                  # report the reason to the phone
-        db.job_update(job_id, status="error", error=f"{type(ex).__name__}: {ex}"[:500])
-        traceback.print_exc()
+        db.job_update(job_id, status="error", error="Analysis failed. Check the video and GPS data.")
+        logging.error("Analysis failed (%s)", type(ex).__name__)
     finally:
         shutil.rmtree(video_path.parent, ignore_errors=True)  # the server keeps no video, ever
 
@@ -177,7 +187,8 @@ def login(username: str = Form(...), password: str = Form(...)):
         raise HTTPException(403, str(ex))
     if user is None:
         raise HTTPException(401, "Wrong username or password.")
-    return {"token": make_token(user["id"]), "username": user["username"], "role": user["role"]}
+    return {"token": make_token(user["id"]), "username": user["username"], "role": user["role"],
+            "consent_ok": db.consent_ok(user["id"]), "consent_version": db.CONSENT_VERSION}
 
 
 @app.post("/api/register")
@@ -191,7 +202,24 @@ def register(username: str = Form(...), password: str = Form(...)):
 
 @app.get("/api/me")
 def me(user=Depends(current_user)):
-    return {"id": user["id"], "username": user["username"], "role": user["role"]}
+    return {"id": user["id"], "username": user["username"], "role": user["role"],
+            "consent_ok": db.consent_ok(user["id"]), "consent_version": db.CONSENT_VERSION}
+
+
+@app.post("/api/consent")
+def give_consent(version: str = Form(...), user=Depends(current_user)):
+    """The user pressed 'I agree' on the privacy notice in the app."""
+    try:
+        db.set_consent(user["id"], version.strip())
+    except ValueError as ex:
+        raise HTTPException(409, str(ex))
+    return {"ok": True, "consent_version": db.CONSENT_VERSION}
+
+
+@app.delete("/api/me")
+def delete_me(user=Depends(current_user)):
+    """'Delete my data': removes the account, every trip, every detection and every snapshot."""
+    return {"ok": True, **db.delete_user_data(user["id"])}
 
 
 @app.post("/api/trips")
@@ -200,12 +228,15 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
                 client_id: str = Form(""), source: str = Form("phone"), user=Depends(current_user)):
     """start_epoch = the moment the video started, epoch milliseconds (or seconds). gps may be left out for a dashcam
     video that has GPS stored inside it. client_id = the recording's name on the phone (makes retries safe)."""
+    if not db.consent_ok(user["id"]):
+        raise HTTPException(403, "Please accept the Privacy Notice in the app before uploading.")
     prev = db.job_for_client(user["id"], client_id.strip())
     if prev is not None:                                     # same recording sent again after a timeout: no duplicate
         return {"job_id": prev["id"], "duplicate": True}
     d = Path(tempfile.mkdtemp(prefix="rp_upload_"))
-    vp = d / (Path(video.filename or "video.mp4").name)
-    gp = d / (Path(gps.filename or "gps.csv").name) if gps is not None else None
+    vp = d / "video.mp4"
+    suffix = Path(gps.filename or "").suffix.lower() if gps is not None else ""
+    gp = d / ("track" + (suffix if suffix in {".gpx", ".nmea", ".txt", ".log", ".kml"} else ".csv")) if gps is not None else None
     ip = d / "bumps.csv" if imu_file is not None else None
     try:
         written = 0
@@ -218,17 +249,27 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
         rp.video_info(vp)                                     # fail fast if it is not a readable video
         if gp is not None:
             with open(gp, "wb") as f:
-                shutil.copyfileobj(gps.file, f)
-            rp.load_gps_file(gp.name, gp.read_bytes())        # fail fast if the GPS file is unusable
+                size = 0
+                while chunk := gps.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > 32 * 1024 * 1024:
+                        raise HTTPException(413, "Track or motion file exceeds 32 MiB.")
+                    f.write(chunk)
+            gpsfix.load_and_refine(gp.name, gp.read_bytes())  # fail fast if the GPS file is unusable
         if ip is not None:
             with open(ip, "wb") as f:
-                shutil.copyfileobj(imu_file.file, f)
+                size = 0
+                while chunk := imu_file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > 32 * 1024 * 1024:
+                        raise HTTPException(413, "Track or motion file exceeds 32 MiB.")
+                    f.write(chunk)
     except HTTPException:
         shutil.rmtree(d, ignore_errors=True)
         raise
     except Exception as ex:
         shutil.rmtree(d, ignore_errors=True)
-        raise HTTPException(400, f"Could not read the upload: {ex}")
+        raise HTTPException(400, "Could not read the upload. Check the video and GPS data.")
     se = rp.parse_time_value(start_epoch) if start_epoch.strip() else None
     veh = vehicle if vehicle in VEHICLES else ""
     job_id = uuid.uuid4().hex
@@ -262,7 +303,8 @@ def trip_detail(trip_id: int, user=Depends(current_user)):
         raise HTTPException(404, "Trip not found.")
     ps = [dict(n=p["n"], lat=p["lat"], lon=p["lon"], video_time=p["video_time"], local_time=p["local_time"],
                confidence=p["confidence"], source=p.get("source") or "vision", imu_confirmed=int(p.get("imu_confirmed") or 0),
-               severity=p.get("severity"), gps_quality=p["gps_quality"], status=p["status"])
+               severity=p.get("severity"), gps_quality=p["gps_quality"], status=p["status"],
+               loc_class=p.get("loc_class"), loc_radius_m=p.get("loc_radius_m"))
           for p in db.trip_potholes(trip_id)]
     return {**_trip_json(t, True), "potholes_list": ps}
 
@@ -295,7 +337,9 @@ def community(min_conf: float | None = None, user=Depends(current_user)):
            if p["confidence"] >= thr or p.get("imu_confirmed")]
     cl = db.cluster_potholes(pts)
     return [dict(lat=c["lat"], lon=c["lon"], confidence=round(c["confidence"], 2), reports=c["reports"],
-                 imu=bool(c["imu_confirmed"]), severity=c["severity"], last_seen=c["last_seen"]) for c in cl]
+                 imu=bool(c["imu_confirmed"]), severity=c["severity"], last_seen=c["last_seen"],
+                 confirmed=c["confirmed"], users=c["users"], radius_m=c["radius_m"], loc_class=c["loc_class"])
+            for c in cl]
 
 
 @app.get("/api/stats")
@@ -305,4 +349,4 @@ def stats(user=Depends(current_user)):
     cl = db.cluster_potholes(pts)
     s = db.stats()
     return {"me": db.user_stats(user["id"]),
-            "community": dict(potholes=len(cl), trips=s["trips"], users=s["users"], km=round(s["km"], 1))}
+            "community": dict(potholes=len(cl), confirmed=sum(1 for c in cl if c["confirmed"]), trips=s["trips"], users=s["users"], km=round(s["km"], 1))}

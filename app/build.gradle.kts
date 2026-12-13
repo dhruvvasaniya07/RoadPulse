@@ -9,12 +9,18 @@ android {
         version = release(37)
     }
 
+    val contact = providers.gradleProperty("roadpulsePrivacyEmail").orElse("").get().trim()
+    require(contact.isEmpty() || contact.matches(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+[.][A-Za-z]{2,}"))) {
+        "Invalid roadpulsePrivacyEmail"
+    }
+
     defaultConfig {
+        buildConfigField("String", "PRIVACY_CONTACT", "\"$contact\"")
         applicationId = "com.roadpulse.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -33,6 +39,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -54,12 +61,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     // Camera: preview + video recording + the dashcam-style text stamp (OverlayEffect)
-    implementation("androidx.camera:camera-core:1.4.2")
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-video:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
-    implementation("androidx.camera:camera-effects:1.4.2")
+    implementation("androidx.camera:camera-core:1.5.2")
+    implementation("androidx.camera:camera-camera2:1.5.2")
+    implementation("androidx.camera:camera-lifecycle:1.5.2")
+    implementation("androidx.camera:camera-video:1.5.2")
+    implementation("androidx.camera:camera-view:1.5.2")
+    implementation("androidx.camera:camera-effects:1.5.2")
     // GPS
     implementation("com.google.android.gms:play-services-location:21.3.0")
     // Talking to the server

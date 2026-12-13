@@ -4,7 +4,14 @@ import android.content.Context
 import org.json.JSONObject
 import java.io.File
 
-fun tripsDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "trips").apply { mkdirs() }
+// Only for local partitioning. The server verifies the signature on every request.
+fun tripOwner(token: String): String? = runCatching {
+    val payload = java.util.Base64.getUrlDecoder().decode(token.substringBefore('.'))
+    "user_" + String(payload, Charsets.UTF_8).substringBefore(':').toLong()
+}.getOrNull()
+
+fun tripsDir(ctx: Context, owner: String = tripOwner(Session.token) ?: "offline"): File =
+    File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "trips/$owner").apply { mkdirs() }
 
 data class TripMeta(val startEpoch: Long, val durationS: Int, val vehicle: String, val vehicleName: String,
                     val source: String, val title: String, val bumps: Int)
