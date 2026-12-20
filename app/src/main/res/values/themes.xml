@@ -1,5 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.RoadPulse" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- The real look is drawn by Compose (Theme.kt). This only decides the first frame before Compose starts. -->
+    <style name="Theme.RoadPulse" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/rp_window_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

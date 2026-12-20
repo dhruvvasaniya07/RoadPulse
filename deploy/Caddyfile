@@ -1,0 +1,16 @@
+# Caddy gets and renews HTTPS certificates by itself (Let's Encrypt). Domains come from the .env file.
+{$API_DOMAIN} {
+    request_body {
+        max_size 2GB
+    }
+    reverse_proxy api:8000 {
+        transport http {
+            read_timeout 15m
+            write_timeout 15m
+        }
+    }
+}
+
+{$WEB_DOMAIN} {
+    reverse_proxy web:8501
+}
