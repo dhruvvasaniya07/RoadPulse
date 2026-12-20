@@ -21,10 +21,25 @@ object AppConfig {
     val PRIVACY_CONTACT = BuildConfig.PRIVACY_CONTACT.ifBlank { "Contact pending (test build)" }
 }
 
+internal fun openCreateAccount(hasSignedIn: Boolean, username: String) = !hasSignedIn && username.isBlank()
+
 /** Small settings store (SharedPreferences). */
 object Prefs {
     private lateinit var sp: SharedPreferences
-    fun init(ctx: Context) { sp = ctx.applicationContext.getSharedPreferences("roadpulse", Context.MODE_PRIVATE) }
+    fun init(ctx: Context) {
+        sp = ctx.applicationContext.getSharedPreferences("roadpulse", Context.MODE_PRIVATE)
+        kotlin.concurrent.thread(name = "RoadPulse-cache") { clearAbandonedCopies(ctx.applicationContext) }
+        if (!sp.contains("hasSignedIn") && (token.isNotBlank() || username.isNotBlank())) hasSignedIn = true
+        if (!sp.contains("defaultsMigratedV2")) {
+            // Preserve implicit old settings on update. Mark fresh installs too so they keep the new defaults.
+            val edit = sp.edit()
+            if (sp.all.isNotEmpty()) {
+                if (!sp.contains("loopMode")) edit.putBoolean("loopMode", false)
+                if (!sp.contains("segmentMinutes")) edit.putInt("segmentMinutes", 2)
+            }
+            edit.putBoolean("defaultsMigratedV2", true).apply()
+        }
+    }
 
     private fun str(k: String, d: String) = sp.getString(k, d) ?: d
     private fun put(k: String, v: String) = sp.edit().putString(k, v).apply()
@@ -33,6 +48,7 @@ object Prefs {
 
     // Ignore legacy saved server addresses so app updates also use the cloud endpoint.
     val baseUrl: String get() = AppConfig.DEFAULT_SERVER
+    var hasSignedIn: Boolean get() = bool("hasSignedIn", false); set(v) = put("hasSignedIn", v)
     var token: String get() = str("token", ""); set(v) = put("token", v)
     var username: String get() = str("username", ""); set(v) = put("username", v)
     var role: String get() = str("role", "user"); set(v) = put("role", v)
@@ -40,10 +56,12 @@ object Prefs {
     var consentOk: Boolean get() = bool("consentOk", false); set(v) = put("consentOk", v)   // accepted the current privacy notice
     var vehicle: String get() = str("vehicle", VehicleType.CAR.id); set(v) = put("vehicle", v)
     var vehicleName: String get() = str("vehicleName", ""); set(v) = put("vehicleName", v)
-    var segmentMinutes: Int get() = sp.getInt("segmentMinutes", 2); set(v) = sp.edit().putInt("segmentMinutes", v).apply()
-    var loopMode: Boolean get() = bool("loopMode", false); set(v) = put("loopMode", v)
+    var segmentMinutes: Int get() = sp.getInt("segmentMinutes", 1); set(v) = sp.edit().putInt("segmentMinutes", v).apply()
+    var loopMode: Boolean get() = bool("loopMode", true); set(v) = put("loopMode", v)
     var wifiOnly: Boolean get() = bool("wifiOnly", true); set(v) = put("wifiOnly", v)
     var autoUpload: Boolean get() = bool("autoUpload", true); set(v) = put("autoUpload", v)
+    var dashcamMode: Boolean get() = bool("dashcamMode", false); set(v) = put("dashcamMode", v)
+    var storageCapMb: Int get() = sp.getInt("storageCapMb", 4096); set(v) = sp.edit().putInt("storageCapMb", v).apply()
     var freeSpace: Boolean get() = bool("freeSpace", false); set(v) = put("freeSpace", v)
     /** 0 = follow the phone, 1 = light, 2 = dark */
     var theme: Int get() = sp.getInt("theme", 0); set(v) = sp.edit().putInt("theme", v).apply()
@@ -69,6 +87,7 @@ object Session {
     }
     fun signIn(t: String, u: String, r: String) {
         setConsent(false, "")
+        Prefs.hasSignedIn = true
         Prefs.token = t; Prefs.username = u; Prefs.role = r
         token = t; username = u; role = r
     }

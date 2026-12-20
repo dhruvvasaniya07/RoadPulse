@@ -1,8 +1,10 @@
-# RoadPulse V2.0
+# RoadPulse V2.1
+
+This version adds dashcam recording, local playback, separate registration and sign-in, and 720p H.264 upload copies with decoder fallback. Original recordings stay at their recorded resolution during conversion. Normal retention rules still apply.
 
 **Pre-release for testing only.** Physical-device testing and verification of a monitored privacy contact are pending. Production verification is incomplete.
 
-Install [RoadPulse_v2.0_release.apk](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.0/RoadPulse_v2.0_release.apk) directly on Android 8 or newer. No earlier install is required. Compare the SHA-256 checksum before installing. Debug builds use a different signing key. Back up recordings before switching builds because uninstalling removes app data.
+Install [RoadPulse_v2.1_release.apk](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.1.0/RoadPulse_v2.1_release.apk) directly on Android 8 or newer. No earlier install is required. Compare the SHA-256 checksum before installing. Debug builds use a different signing key. Back up recordings before switching builds because uninstalling removes app data.
 
 The app points to the live service and automatic upload defaults to on. Disable it before testing. Use synthetic data and keep test content off the production service. No backend deployment is included.
 

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -52,7 +53,18 @@ fun LoginScreen() {
     var conn by remember { mutableStateOf<Boolean?>(null) }          // null = checking
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
-    var info by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(openCreateAccount(Prefs.hasSignedIn, user)) }
+    var confirm by remember { mutableStateOf("") }
+    var showConfirm by remember { mutableStateOf(false) }
+    val checks = validateNewAccount(user, pass, confirm)
+
+    fun switchPage() {
+        if (busy) return
+        creating = !creating
+        pass = ""; confirm = ""; msg = null
+        showPass = false; showConfirm = false
+    }
+    BackHandler(enabled = creating) { switchPage() }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -63,12 +75,14 @@ fun LoginScreen() {
 
     fun run(create: Boolean) {
         if (user.isBlank() || pass.isEmpty()) { msg = "Enter your username and password."; return }
-        busy = true; msg = null; info = null
+        val username = user
+        val password = pass
+        busy = true; msg = null
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    if (create) Api.register(user, pass)
-                    Api.login(user, pass)
+                    if (create) Api.register(username, password)
+                    Api.login(username, password)
                 }
             } catch (e: Exception) { msg = friendlyError(e) } finally { busy = false }
         }
@@ -88,21 +102,32 @@ fun LoginScreen() {
             }
         }
         Spacer(Modifier.height(40.dp))
-        Txt(if (Prefs.username.isNotBlank()) "Welcome back, ${Prefs.username}" else "Welcome", RpT.displaySmMobile)
+        Txt(if (creating) "Create your account" else if (Prefs.username.isNotBlank()) "Welcome back, ${Prefs.username}" else "Welcome back", RpT.displaySmMobile)
         Spacer(Modifier.height(8.dp))
-        Txt("Sign in to continue.", RpT.bodyMd, rp.onSurfaceVariant)
+        Txt(if (creating) "It takes just a few seconds." else "Sign in to continue.", RpT.bodyMd, rp.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
 
-        if (msg != null) { Banner(msg!!, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error, "Could not sign in"); Spacer(Modifier.height(16.dp)) }
-        if (info != null) { Banner(info!!, rp.secondaryContainer, rp.onSecondaryContainer, R.drawable.ic_check_circle); Spacer(Modifier.height(16.dp)) }
+        if (msg != null) { Banner(msg!!, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error, if (creating) "Could not create account" else "Could not sign in"); Spacer(Modifier.height(16.dp)) }
 
         Field("Username", user, { user = it }, leading = R.drawable.ic_person, error = msg != null)
+        if (creating) Txt("3–30 characters (letters, numbers, . _ -)", RpT.bodySm,
+            if (user.isNotEmpty() && !checks.usernameOk) rp.error else rp.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
         Field("Password", pass, { pass = it }, leading = R.drawable.ic_lock, password = !showPass, error = msg != null, trailing = {
             Box(Modifier.size(48.dp).clip(RpShape.full).clickableNoRipple { showPass = !showPass }, contentAlignment = Alignment.Center) {
                 Ic(if (showPass) R.drawable.ic_visibility_off else R.drawable.ic_visibility, rp.onSurfaceVariant, 20.dp)
             }
         })
+        if (creating) {
+            Txt("At least 8 characters", RpT.bodySm, if (pass.isNotEmpty() && !checks.passwordOk) rp.error else rp.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            Field("Confirm password", confirm, { confirm = it }, leading = R.drawable.ic_lock, password = !showConfirm, trailing = {
+                Box(Modifier.size(48.dp).clip(RpShape.full).clickableNoRipple { showConfirm = !showConfirm }, contentAlignment = Alignment.Center) {
+                    Ic(if (showConfirm) R.drawable.ic_visibility_off else R.drawable.ic_visibility, rp.onSurfaceVariant, 20.dp)
+                }
+            })
+            Txt("Passwords must match", RpT.bodySm, if (confirm.isNotEmpty() && !checks.matches) rp.error else rp.onSurfaceVariant)
+        }
         Spacer(Modifier.height(16.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,11 +138,11 @@ fun LoginScreen() {
             }
         }
         Spacer(Modifier.height(24.dp))
-        PillButton("Sign in", { run(false) }, Modifier.fillMaxWidth(), busy = busy, height = 56.dp)
+        PillButton(if (creating) "Create account" else "Sign in", { run(creating) }, Modifier.fillMaxWidth(),
+            enabled = !busy && (!creating || checks.valid), busy = busy, height = 56.dp)
         Spacer(Modifier.height(12.dp))
-        OutlinePill("Create account", { run(true) }, Modifier.fillMaxWidth(), enabled = !busy, height = 56.dp)
-        Spacer(Modifier.height(8.dp))
-        Txt("New here? Pick a username (3–30 letters, numbers, . _ -) and a password of at least 8 characters, then tap Create account.", RpT.bodySm, rp.onSurfaceVariant)
+        if (creating) Txt("After sign-up, you must accept the privacy notice.", RpT.bodySm, rp.onSurfaceVariant)
+        TextAction(if (creating) "Already have an account? Sign in" else "New to RoadPulse? Create an account", { switchPage() })
         Spacer(Modifier.height(32.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Txt("Anveshana Telemetry", RpT.bodySm, rp.onSurfaceVariant)
@@ -262,6 +287,8 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
     var vehicle by remember { mutableStateOf(Prefs.vehicle) }
     var vname by remember { mutableStateOf(Prefs.vehicleName) }
     var seg by remember { mutableIntStateOf(Prefs.segmentMinutes) }
+    var dashcam by remember { mutableStateOf(Prefs.dashcamMode) }
+    var cap by remember { mutableIntStateOf(Prefs.storageCapMb) }
     var loop by remember { mutableStateOf(Prefs.loopMode) }
     var auto by remember { mutableStateOf(Prefs.autoUpload) }
     var wifi by remember { mutableStateOf(Prefs.wifiOnly) }
@@ -338,10 +365,14 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
                 Field("Vehicle name (optional)", vname, { vname = it; Prefs.vehicleName = it })
                 Txt("Length of each part", RpT.labelMd, rp.onSurfaceVariant)
                 ChipRow { listOf(1, 2, 5).forEach { m -> Chip("$m min", seg == m, { seg = m; Prefs.segmentMinutes = m }) } }
-                SwitchRow("Loop mode", "Keep only parts where the phone felt a bump (plus the part before it). Saves storage.", loop) { loop = it; Prefs.loopMode = it }
+                SwitchRow("Dashcam mode (keep footage on phone)", "Footage stays on your phone. Bump clips upload automatically; anything you upload or import yourself is sent as recorded.", dashcam) { dashcam = it; Prefs.dashcamMode = it }
+                if (dashcam) {
+                    Txt("Storage cap · oldest unprotected phone clips are deleted first", RpT.bodySm, rp.onSurfaceVariant)
+                    ChipRow { listOf(2, 4, 8).forEach { gb -> Chip("$gb GB", cap == gb * 1024, { cap = gb * 1024; Prefs.storageCapMb = cap }) } }
+                } else SwitchRow("Road-data mode", "Keep only parts where the phone felt a bump (plus the part before it). Saves storage.", loop) { loop = it; Prefs.loopMode = it }
                 SwitchRow("Upload automatically", "Send finished parts to the server without asking.", auto) { auto = it; Prefs.autoUpload = it }
                 SwitchRow("Wi-Fi only", "Wait for Wi-Fi so mobile data is not used.", wifi) { wifi = it; Prefs.wifiOnly = it }
-                SwitchRow("Free phone storage", "Delete the recording from the phone once the server has analysed it.", free) { free = it; Prefs.freeSpace = it }
+                SwitchRow("Free phone storage", if (dashcam) "Paused in dashcam mode." else "Delete the recording from the phone once the server has analysed it.", free) { free = it; Prefs.freeSpace = it }
                 if (!notif && Build.VERSION.SDK_INT >= 33) TextAction("Allow notifications (recording and results)", askNotif, icon = R.drawable.ic_notifications)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(rp.outlineVariant))
                 Txt("Tip: to keep recording reliably with the screen off, set Battery to “Unrestricted” for RoadPulse.", RpT.bodySm, rp.onSurfaceVariant)
@@ -401,7 +432,7 @@ private fun ActiveTrip() {
             Tile(Modifier.weight(1f), R.drawable.ic_sensors, "Motion sensor",
                 if (RecState.calibrated) "Ready" else "Calibrating ${RecState.calibrationPct}%",
                 if (RecState.calibrated) "${RecState.bumps} bumps felt" else "Drive smoothly above ${RecState.vehicle.minSpeedKmh.toInt()} km/h")
-            Tile(Modifier.weight(1f), R.drawable.ic_photo_camera, "Recording", "${Prefs.segmentMinutes}-min parts", if (Prefs.loopMode) "Loop mode on" else "Keeping all parts")
+            Tile(Modifier.weight(1f), R.drawable.ic_photo_camera, "Recording", "${Prefs.segmentMinutes}-min parts", if (Prefs.dashcamMode) "Dashcam mode" else if (Prefs.loopMode) "Road-data mode" else "Keeping all parts")
         }
         if (RecState.error != null) Banner(RecState.error!!, rp.warningContainer, rp.onWarningContainer, R.drawable.ic_warning)
         PillButton("Stop recording", { RecordingService.stop(ctx) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_stop_circle,

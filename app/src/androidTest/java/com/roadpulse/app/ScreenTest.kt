@@ -12,6 +12,7 @@ class ScreenTest {
     @Test fun loginValidation() {
         ui.setContent { RoadPulseTheme { LoginScreen() } }
         ui.onNodeWithText("Create account").assertExists()
+        ui.onNodeWithText("Already have an account? Sign in").performScrollTo().performClick()
         ui.onNodeWithText("Sign in").performScrollTo().performClick()
         ui.onNodeWithText("Enter your username and password.").assertExists()
     }

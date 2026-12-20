@@ -33,9 +33,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.sqrt
 
+internal val LocalTrip.protectionFile get() = File(dir, "$name.protected")
+
 /**
  * Records a trip as a foreground service, so it keeps going when the screen turns off or you switch apps.
- * The trip is cut into parts (default 2 minutes). Each part is its own set of files:
+ * The trip is cut into parts (default 1 minute). Each part is its own set of files:
  * video + GPS track + bumps felt by the phone + info file. In Loop mode, parts in which the phone felt no bump
  * are thrown away (the one right before a bump part is kept for context).
  */
@@ -144,7 +146,7 @@ class RecordingService : LifecycleService() {
         if (finished) return
         finished = true
         cleanup()
-        pendingUnflagged?.delete(); pendingUnflagged = null                   // loop mode: unflagged tail is dropped
+        pendingUnflagged?.takeUnless { it.protectionFile.exists() }?.delete(); pendingUnflagged = null                   // loop mode: unflagged tail is dropped
         val kept = keptParts
         RecState.recording = false                                             // after unbind: the screen may take the camera back
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -188,6 +190,12 @@ class RecordingService : LifecycleService() {
     // ------------------------------------------------------------------ parts
     private fun startSegment() {
         if (finished || stopping) return
+        if (recordingDir.usableSpace < 500L * 1024 * 1024) {
+            RecState.error = "Recording stopped: phone storage is almost full."
+            pendingUnflagged = null // Preserve the loop tail on a storage stop.
+            finishSession()
+            return
+        }
         val vc = CameraController.videoCapture
         if (vc == null) { RecState.error = "Camera not ready."; finishSession(); return }
         segIndex++; RecState.part = segIndex; segTicks = 0
@@ -231,11 +239,40 @@ class RecordingService : LifecycleService() {
     }
 
     private fun keep(trip: LocalTrip, flagged: Boolean) {
+        if (Prefs.dashcamMode) {
+            if (flagged) queue(trip)
+            trimDashcam()
+            return
+        }
         if (Prefs.loopMode) {
-            if (!flagged) { pendingUnflagged?.delete(); pendingUnflagged = trip; return }
+            if (!flagged) { pendingUnflagged?.takeUnless { it.protectionFile.exists() }?.delete(); pendingUnflagged = trip; return }
             pendingUnflagged?.let { queue(it) }; pendingUnflagged = null
         }
         queue(trip)
+    }
+
+    private fun trimDashcam() {
+        val cap = Prefs.storageCapMb * 1024L * 1024
+        val files = recordingDir.listFiles()?.groupBy { it.name.substringBefore('.') } ?: return
+        val sizes = files.filter { (name, group) ->
+            group.any { it.name == "$name.mp4" } && group.any { it.name == "$name.json" }
+        }.mapValues { (_, group) -> group.sumOf { it.length() } }
+        var total = sizes.values.sum()
+        if (total <= cap) return
+
+        val candidates = sizes.keys.map { LocalTrip(recordingDir, it) }
+            .filter { it.name.startsWith("trip_") && it.name != cur?.name && !it.protectionFile.exists() }
+            .map { it to it.meta() }
+            .filter { (_, m) -> m.source == "phone" && m.startEpoch > 0 && m.bumps == 0 }
+            .sortedBy { it.second.startEpoch }
+        for ((trip, _) in candidates) {
+            if (total <= cap) break
+            // An unreadable state file also defaults to not_uploaded. Leave it alone.
+            if (trip.stateFile.exists() && trip.state().status !in setOf("done", "error")) continue
+            trip.delete()
+            if (trip.video.exists()) break
+            total -= sizes.getValue(trip.name)
+        }
     }
 
     private fun queue(trip: LocalTrip) {

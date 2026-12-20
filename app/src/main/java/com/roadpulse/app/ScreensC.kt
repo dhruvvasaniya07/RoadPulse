@@ -3,6 +3,7 @@ package com.roadpulse.app
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,6 +87,8 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
             is DetailLoad.Ok -> {
                 val t = l.d.trip
                 val ps = l.d.potholes
+                var selected by remember(t.id) { mutableStateOf<Api.Pothole?>(null) }
+                selected?.let { FullscreenImage(t.id, it) { selected = null } }
                 val pins = ps.filter { it.lat != null && it.lon != null }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
@@ -119,7 +122,7 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                     items(ps, key = { it.n }) { p ->
                         Card1(Modifier.fillMaxWidth(), shape = RpShape.xl, padding = 12.dp) {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Snapshot(t.id, p.n, Modifier.size(width = 112.dp, height = 84.dp))
+                                Snapshot(t.id, p.n, Modifier.size(width = 112.dp, height = 84.dp).clickable { selected = p })
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Txt("Pothole ${p.n} · ${p.videoTime}", RpT.titleSm)
                                     Txt(if (p.lat != null && p.lon != null) Fmt.coord(p.lat, p.lon) else "No GPS position", RpT.monoSm, rp.onSurfaceVariant)

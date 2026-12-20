@@ -69,6 +69,7 @@ object CameraController {
                 provider = java.lang.ref.WeakReference(p)
                 val pv = Preview.Builder().build()
                 val recorder = Recorder.Builder()
+                    .setTargetVideoEncodingBitRate(3_500_000)
                     .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
                     .build()
                 val vc = VideoCapture.withOutput(recorder)

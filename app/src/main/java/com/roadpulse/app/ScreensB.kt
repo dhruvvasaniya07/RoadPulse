@@ -40,13 +40,28 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
     val scope = rememberCoroutineScope()
     var rows by remember { mutableStateOf<List<RecRow>>(emptyList()) }
     var wifi by remember { mutableStateOf(Prefs.wifiOnly) }
+    var playing by remember { mutableStateOf<File?>(null) }
     var deleting by remember { mutableStateOf<RecRow?>(null) }
     var importing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Bus.tick) {
         rows = withContext(Dispatchers.IO) { localTrips(ctx).map { RecRow(it, it.meta(), it.state(), it.sizeBytes) } }
     }
-    val total = rows.sumOf { it.size }
+    val total = remember(rows) { rows.sumOf { it.size } }
+    val overCap by produceState(false, rows) {
+        value = false
+        val recordings = rows
+        if (!Prefs.dashcamMode || recordings.isEmpty()) return@produceState
+        val cap = Prefs.storageCapMb * 1024L * 1024
+        value = total > cap || withContext(Dispatchers.IO) {
+            // Count companions of finished recordings, as the dashcam cap does.
+            val names = recordings.mapTo(hashSetOf()) { it.trip.name }
+            val extra = recordings.first().trip.dir.listFiles()?.sumOf {
+                if (it.extension != "mp4" && it.name.substringBefore('.') in names) it.length() else 0L
+            } ?: 0L
+            total + extra > cap
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(rp.background)) {
         TopBar("Upload", serverOk, onBell)
@@ -69,9 +84,13 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
                     Column {
                         SwitchRow("Upload on Wi-Fi only", "Uses unmetered networks for new uploads.", wifi) { wifi = it; Prefs.wifiOnly = it }
                         Spacer(Modifier.height(4.dp))
+                        Txt("Large videos are shrunk to 720p for upload. Your original stays on the phone.", RpT.bodySm, rp.onSurfaceVariant)
                         OutlinePill("Import dashcam video", { importing = true }, Modifier.fillMaxWidth(), icon = R.drawable.ic_download)
                     }
                 }
+            }
+            if (overCap) item {
+                Txt("Storage cap reached. Delete or upload old bump clips to free space.", RpT.bodySm, rp.warning)
             }
             if (rows.isEmpty()) item {
                 EmptyState(R.drawable.ic_folder_open, "No recordings yet",
@@ -80,12 +99,13 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
                 }
             }
             items(rows, key = { it.trip.name }) { r ->
-                RecCard(r, onUpload = { Uploader.enqueue(ctx, r.trip) }, onRetry = { Uploader.retry(ctx, r.trip) },
+                RecCard(r, onPlay = { playing = r.trip.video }, onUpload = { Uploader.enqueue(ctx, r.trip) }, onRetry = { Uploader.retry(ctx, r.trip) },
                     onDelete = { deleting = r }, onView = { onOpenTrip(r.st.tripId) })
             }
         }
     }
 
+    playing?.let { Player(it) { playing = null } }
     deleting?.let { r ->
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = rp.surfaceHigh, shape = RpShape.dialog,
@@ -102,7 +122,7 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
 }
 
 @Composable
-private fun RecCard(r: RecRow, onUpload: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, onView: () -> Unit) {
+private fun RecCard(r: RecRow, onPlay: () -> Unit, onUpload: () -> Unit, onRetry: () -> Unit, onDelete: () -> Unit, onView: () -> Unit) {
     val st = r.st
     val vname = r.meta.vehicleName.ifBlank { VehicleType.fromId(r.meta.vehicle).label }
     val when_ = Fmt.date(if (r.meta.startEpoch > 0) r.meta.startEpoch else r.trip.video.lastModified())
@@ -115,10 +135,23 @@ private fun RecCard(r: RecRow, onUpload: () -> Unit, onRetry: () -> Unit, onDele
             when (st.status) {
                 "not_uploaded" -> Tag("Not uploaded", rp.surfaceHigh, rp.onSurfaceVariant)
                 "queued" -> StatusRow(R.drawable.ic_schedule, "Queued", st.error.ifEmpty { if (Prefs.wifiOnly) "Waiting for Wi-Fi" else "Waiting in upload queue" }, null, rp.onSurfaceVariant)
-                "uploading" -> StatusRow(R.drawable.ic_cloud_upload, "Uploading", "Uploading video & GPS track", st.progress, rp.secondary)
+                "uploading" -> if (st.error == PREPARING_COPY) Tag(PREPARING_COPY, rp.surfaceHigh, rp.onSurfaceVariant)
+                    else StatusRow(R.drawable.ic_cloud_upload, "Uploading", "Uploading video & GPS track", st.progress, rp.secondary)
                 "analysing" -> StatusRow(R.drawable.ic_hourglass_top, "Analysing", "${st.found} potholes found so far", st.progress, rp.warning)
                 "done" -> StatusRow(R.drawable.ic_check_circle, "Done", "${st.potholes} potholes detected", 1f, rp.success)
                 else -> StatusRow(R.drawable.ic_error, "Failed", st.error, null, rp.error)
+            }
+            if (r.trip.video.isFile) Row(verticalAlignment = Alignment.CenterVertically) {
+                TextAction("Play", onPlay)
+                val marker = r.trip.protectionFile
+                var marked by remember(r) { mutableStateOf(marker.exists()) }
+                var failed by remember { mutableStateOf(false) }
+                TextAction(if (marked) "Unprotect" else "Protect", {
+                    failed = !runCatching { if (marked) marker.delete() else marker.createNewFile() }.getOrDefault(false)
+                    marked = marker.exists()
+                })
+                if (failed) Txt("Change failed", RpT.labelSm, rp.error)
+                else if (r.meta.bumps > 0) Txt("Bump clip", RpT.labelSm, rp.onSurfaceVariant)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextAction("Delete", onDelete, color = rp.onSurfaceVariant)

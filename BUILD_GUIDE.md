@@ -1,10 +1,10 @@
-# Build RoadPulse 2.0
+# Build RoadPulse 2.1
 
 ## Android
 
-Use a short writable project path. Open the folder containing settings.gradle.kts in Android Studio. The tested environment uses Android Studio AI-262.00968.63.2623.17128235, its JetBrains Runtime 25.0.4.1, Android platform 37.0 and SDK Build Tools 36.1.0. Set JAVA_HOME to the JDK and ANDROID_HOME to the SDK for the shell. Studio can generate local.properties. Never commit machine-specific paths.
+Use a short writable project path. Open the folder containing settings.gradle.kts in Android Studio. The tested environment uses Android Studio AI-262.10968.63.2623.17128235, its JetBrains Runtime 25.0.4.1, Android platform 37.0 and SDK Build Tools 36.1.0. Set JAVA_HOME to the JDK and ANDROID_HOME to the SDK for the shell. Studio can generate local.properties. Never commit machine-specific paths.
 
-The wrapper downloads Gradle 9.6.0 and verifies its distribution checksum. The catalog selects Android Gradle Plugin 9.5.3 and Compose compiler plugin 2.2.00 with built-in Kotlin and Compose BOM 2026.02.01. Source and target Java compatibility remain 11. No separate Kotlin Android plugin is needed.
+The wrapper downloads Gradle 9.6.0 and verifies its distribution checksum. The catalog selects Android Gradle Plugin 9.5.3 and Compose compiler plugin 2.2.10 with built-in Kotlin and Compose BOM 2026.02.01. Source and target Java compatibility remain 11. No separate Kotlin Android plugin is needed.
 
 On Windows run the following from the source root.
 

@@ -19,8 +19,8 @@ android {
         applicationId = "com.roadpulse.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "2.0"
+        versionCode = 4
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -65,6 +65,7 @@ dependencies {
     implementation("androidx.camera:camera-video:1.5.2")
     implementation("androidx.camera:camera-view:1.5.2")
     implementation("androidx.camera:camera-effects:1.5.2")
+    implementation("androidx.media3:media3-transformer:1.11.1")
     // GPS
     implementation("com.google.android.gms:play-services-location:21.3.0")
     // Talking to the server

@@ -73,9 +73,15 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     st = TripState(status = "uploading", progress = 0f)
                     trip.saveState(st)
                     var last = 0L
-                    val job = Api.upload(trip, token) { p ->
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - last > 800) { last = now; trip.saveState(st.copy(progress = p)) }
+                    val job = uploadWithCopy(applicationContext, trip, {
+                        trip.saveState(st.copy(error = PREPARING_COPY))
+                    }) { ready ->
+                        if (Session.token != token || !Session.consentOk) throw kotlinx.coroutines.CancellationException()
+                        if (ready !== trip) trip.saveState(st)
+                        Api.upload(ready, token) { p ->
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - last > 800) { last = now; trip.saveState(st.copy(progress = p)) }
+                        }
                     }
                     st = TripState(status = "analysing", jobId = job)
                     trip.saveState(st)
@@ -91,7 +97,7 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                             val n = j.potholes ?: 0
                             trip.saveState(TripState(status = "done", progress = 1f, jobId = st.jobId, found = n, potholes = n, tripId = j.tripId ?: 0))
                             Notifs.result(applicationContext, name.hashCode(), "Trip analysed", "$n pothole(s) found · ${trip.meta().title}")
-                            if (Prefs.freeSpace) trip.delete()
+                            if (Prefs.freeSpace && !Prefs.dashcamMode && !trip.protectionFile.exists()) trip.delete()
                             return@withContext Result.success()
                         }
                         "error" -> {
@@ -107,6 +113,9 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 }
                 @Suppress("UNREACHABLE_CODE") Result.success()
             }
+        } catch (e: ShrinkFailure) {
+            trip.saveState(TripState(status = "error", error = e.message.orEmpty()))
+            Result.failure()
         } catch (e: ApiException) {
             if (e.code == 401) {
                 if (Session.token == token) Session.signOut()
