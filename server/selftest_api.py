@@ -149,6 +149,32 @@ st = c.get("/api/stats", headers=A).json()
 assert st["community"]["confirmed"] == 3, st
 assert st["me"]["trips"] == 1 and st["community"]["potholes"] == 3 and st["community"]["users"] == 3, st
 
+# Native phone video still works indoors. Missing positions must never become map pins.
+header = b"time,lat,lon,speed,accuracy,src\n"
+for idx, track_bytes in enumerate([header, None, header + f"{T0_MS},19,72,0,999,gps\n".encode()]):
+    before_map = c.get("/api/community", headers=A).json()
+    files = {"video": ("indoor.mp4", vid.read_bytes(), "video/mp4"),
+             "imu_file": ("events.csv", bumps.encode(), "text/csv")}
+    if track_bytes is not None:
+        files["gps"] = ("track.csv", track_bytes, "text/csv")
+    data = dict(source="phone", start_epoch=str(T0_MS), client_id=f"indoor{idx}")
+    response = c.post("/api/trips", headers=A, files=files, data=data)
+    assert response.status_code == 200, response.text
+    jid = response.json()["job_id"]
+    for _ in range(120):
+        job_state = c.get(f"/api/jobs/{jid}", headers=A).json()
+        if job_state["status"] in ("done", "error"):
+            break
+        time.sleep(0.25)
+    assert job_state["status"] == "done", job_state
+    indoor_id = job_state["trip_id"]
+    detail = c.get(f"/api/trips/{indoor_id}", headers=A).json()
+    assert len(detail["potholes_list"]) == 3, detail
+    assert all(p["lat"] is None and p["lon"] is None for p in detail["potholes_list"])
+    assert c.get("/api/community", headers=A).json() == before_map
+    assert c.delete(f"/api/trips/{indoor_id}", headers=A).status_code == 200
+print("Phone recordings without usable GPS passed all three cases.")
+
 # bad uploads
 bad = c.post("/api/trips", headers=A, files={"video": ("x.mp4", b"not a video", "video/mp4"), "gps": ("g.csv", gps.encode(), "text/csv")},
              data=dict(client_id="bad1"))

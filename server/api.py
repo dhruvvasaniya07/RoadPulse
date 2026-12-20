@@ -45,7 +45,7 @@ COMMUNITY_MIN_CONF = float(os.environ.get("ROADPULSE_COMMUNITY_MIN_CONF", "0.30"
 BLUR = os.environ.get("ROADPULSE_BLUR", "1") != "0"
 VEHICLES = ("two_wheeler", "auto", "car", "bus_truck")
 
-app = FastAPI(title="RoadPulse mobile API", version="2.0")
+app = FastAPI(title="RoadPulse mobile API", version="2.1.1")
 db.init_db()
 
 
@@ -117,6 +117,10 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
             db.job_update(job_id, status="processing")
             if gps_path is not None:                            # phone/dashcam GPS file: filter + smooth + uncertainty
                 track = gpsfix.load_and_refine(gps_path.name, gps_path.read_bytes())
+            elif source == "phone":
+                # A phone recording can start indoors without a location lock.
+                # Never infer a map pin from an old location burned into the image.
+                track = None
             else:
                 try:                                            # dashcam with GPS stored inside the video
                     track = gpsfix.refine_track(rp.parse_exiftool(video_path), source="video metadata GPS + smoothed")
@@ -128,7 +132,7 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
                     except ValueError as ocr_err:
                         raise ValueError(f"No GPS found. Metadata: {meta_err}. Printed text: {ocr_err}")
             info = rp.video_info(video_path)
-            clock = _choose_clock(track, info, start_epoch)
+            clock = _choose_clock(track, info, start_epoch) if track is not None else rp.make_clock(None, info)
             out = db.TRIPS_DIR / f"u{user['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id[:4]}"
 
             def cb(done, total, found):
@@ -151,7 +155,7 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
                     res["files"] = rp.write_outputs(res["events"], out, track, clock, res["info"])
                 imu_stats = dict(bumps=len(bumps), matched=matched + len(extra))
             settings = dict(conf=CONF, stride=2, weights=WEIGHTS, via="android", blur=BLUR)
-            trip_id = db.save_trip(user["id"], title or video_path.stem, video_path.name, res, track.source, settings,
+            trip_id = db.save_trip(user["id"], title or video_path.stem, video_path.name, res, track.source if track is not None else "No GPS position", settings,
                                    status="approved", vehicle=vehicle, client_id=client_id, imu=imu_stats,
                                    source=source)
             db.job_update(job_id, status="done", progress=1.0, trip_id=trip_id, potholes=len(res["events"]),
@@ -176,7 +180,7 @@ def _trip_json(t: dict, with_user: bool = False) -> dict:
 # --------------------------------------------------------------------------- endpoints
 @app.get("/api/health")
 def health():
-    return {"ok": True, "time": time.time(), "version": "2.0"}
+    return {"ok": True, "time": time.time(), "version": app.version}
 
 
 @app.post("/api/login")
@@ -246,7 +250,10 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
                 if written > MAX_UPLOAD_MB * 1024 * 1024:
                     raise HTTPException(413, f"Video is larger than {MAX_UPLOAD_MB} MB.")
                 f.write(chunk)
-        rp.video_info(vp)                                     # fail fast if it is not a readable video
+        try:
+            rp.video_info(vp)
+        except ValueError as ex:
+            raise HTTPException(400, "Cannot read the video. Check local playback and the video format.") from ex
         if gp is not None:
             with open(gp, "wb") as f:
                 size = 0
@@ -255,7 +262,18 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
                     if size > 32 * 1024 * 1024:
                         raise HTTPException(413, "Track or motion file exceeds 32 MiB.")
                     f.write(chunk)
-            gpsfix.load_and_refine(gp.name, gp.read_bytes())  # fail fast if the GPS file is unusable
+            payload = gp.read_bytes()
+            try:
+                gpsfix.load_and_refine(gp.name, payload)
+            except ValueError as ex:
+                # Only tolerate unusable fixes for the app's own CSV format.
+                # Preserve strict validation for unrelated and imported tracks.
+                header = payload.partition(b"\n")[0].strip().lower()
+                if source != "phone" or header not in (b"time,lat,lon,speed,accuracy,src",
+                                                        b"time,lat,lon,speed,accuracy"):
+                    raise HTTPException(400, "Cannot read this GPS track. Check its format and coordinates.") from ex
+                logging.warning("Phone recording has no usable GPS. Processing without map coordinates.")
+                gp = None
         if ip is not None:
             with open(ip, "wb") as f:
                 size = 0
@@ -267,8 +285,13 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
     except HTTPException:
         shutil.rmtree(d, ignore_errors=True)
         raise
+    except OSError as ex:
+        shutil.rmtree(d, ignore_errors=True)
+        logging.error("Upload I/O failure (errno %s)", ex.errno)
+        raise HTTPException(503, "Upload storage temporarily unavailable.") from ex
     except Exception as ex:
         shutil.rmtree(d, ignore_errors=True)
+        logging.warning("Upload validation failed (%s)", type(ex).__name__)
         raise HTTPException(400, "Could not read the upload. Check the video and GPS data.")
     se = rp.parse_time_value(start_epoch) if start_epoch.strip() else None
     veh = vehicle if vehicle in VEHICLES else ""
