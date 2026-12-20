@@ -26,7 +26,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 
 import db
@@ -45,7 +45,7 @@ COMMUNITY_MIN_CONF = float(os.environ.get("ROADPULSE_COMMUNITY_MIN_CONF", "0.30"
 BLUR = os.environ.get("ROADPULSE_BLUR", "1") != "0"
 VEHICLES = ("two_wheeler", "auto", "car", "bus_truck")
 
-app = FastAPI(title="RoadPulse mobile API", version="2.1.1")
+app = FastAPI(title="RoadPulse mobile API", version="2.2")
 db.init_db()
 
 
@@ -100,6 +100,53 @@ def _snap_filter():
     return privacy.blur_snapshot if BLUR else None
 
 
+# Only the uploading admin can watch their own demo. Keep one filtered sample
+# in memory during the job. Ordinary uploads never enter this preview path.
+_preview_lock = threading.Lock()
+_previews = {}
+_watch_until = {}
+
+
+def _preview_detector(detect, job_id, uid, fps):
+    import cv2
+    index, next_sample, hold_hit = -2, 0.0, 0.0
+
+    def sample(frame):
+        nonlocal index, next_sample, hold_hit
+        index += 2  # process_video samples frame zero and every second frame
+        boxes = detect(frame)
+        now = time.monotonic()
+        # Prioritise a new hit and keep it visible long enough for the phone to poll.
+        if not boxes and now < hold_hit:
+            return boxes
+        if now < next_sample and (not boxes or now < hold_hit):
+            return boxes
+        with _preview_lock:
+            if _watch_until.get(uid, 0) <= now:
+                return boxes
+        next_sample = now + 0.8
+        try:
+            h, w = frame.shape[:2]
+            scale = min(1.0, 800 / max(w, h))
+            small = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            image = privacy.blur_snapshot(small)
+            rp._draw_boxes(image, [(x1*scale, y1*scale, x2*scale, y2*scale, c)
+                                   for x1, y1, x2, y2, c in boxes])
+            ok, jpg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 78])
+            if ok:
+                if boxes:
+                    hold_hit = now + 2.5
+                data = dict(frame=index + 1, seconds=round(index / fps, 2), boxes=len(boxes),
+                            confidence=max((b[4] for b in boxes), default=0),
+                            jpeg=base64.b64encode(jpg).decode("ascii"))
+                with _preview_lock:
+                    _previews[job_id] = data
+        except Exception:
+            logging.warning("Live sample unavailable")
+        return boxes
+    return sample
+
+
 def _choose_clock(track, info, start_epoch):
     if start_epoch and track.absolute:                       # phone recording: exact start moment is known
         return rp.make_clock(track, info, "manual_utc", manual_epoch=start_epoch)
@@ -117,7 +164,7 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
             db.job_update(job_id, status="processing")
             if gps_path is not None:                            # phone/dashcam GPS file: filter + smooth + uncertainty
                 track = gpsfix.load_and_refine(gps_path.name, gps_path.read_bytes())
-            elif source == "phone":
+            elif source in ("phone", "demo"):
                 # A phone recording can start indoors without a location lock.
                 # Never infer a map pin from an old location burned into the image.
                 track = None
@@ -141,7 +188,10 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
                     last["p"] = p
                     db.job_update(job_id, progress=p, found=found)
 
-            res = rp.process_video(video_path, get_detect_fn(), out, track, clock, stride=2, cooldown=1.5,
+            detect = get_detect_fn()
+            if user["role"] == "admin":
+                detect = _preview_detector(detect, job_id, user["id"], info["fps"])
+            res = rp.process_video(video_path, detect, out, track, clock, stride=2, cooldown=1.5,
                                    min_hits=2, annotate=False, tz_hours=TZ_HOURS, progress_cb=cb,
                                    snap_filter=_snap_filter())
             imu_stats = {}
@@ -164,6 +214,8 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
         db.job_update(job_id, status="error", error="Analysis failed. Check the video and GPS data.")
         logging.error("Analysis failed (%s)", type(ex).__name__)
     finally:
+        with _preview_lock:
+            _previews.pop(job_id, None)
         shutil.rmtree(video_path.parent, ignore_errors=True)  # the server keeps no video, ever
 
 
@@ -234,6 +286,8 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
     video that has GPS stored inside it. client_id = the recording's name on the phone (makes retries safe)."""
     if not db.consent_ok(user["id"]):
         raise HTTPException(403, "Please accept the Privacy Notice in the app before uploading.")
+    if source == "demo" and (user["role"] != "admin" or gps is not None or imu_file is not None):
+        raise HTTPException(403, "Demo clips require an admin and cannot include a track.")
     prev = db.job_for_client(user["id"], client_id.strip())
     if prev is not None:                                     # same recording sent again after a timeout: no duplicate
         return {"job_id": prev["id"], "duplicate": True}
@@ -298,7 +352,7 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
     job_id = uuid.uuid4().hex
     db.job_create(job_id, user["id"], client_id.strip())
     threading.Thread(target=_run_job, args=(job_id, user, vp, gp, ip, title.strip(), se, veh, client_id.strip(),
-                                            source if source in ("phone", "dashcam") else "phone"), daemon=True).start()
+                                            source if source in ("phone", "dashcam", "demo") else "phone"), daemon=True).start()
     return {"job_id": job_id}
 
 
@@ -373,3 +427,39 @@ def stats(user=Depends(current_user)):
     s = db.stats()
     return {"me": db.user_stats(user["id"]),
             "community": dict(potholes=len(cl), confirmed=sum(1 for c in cl if c["confirmed"]), trips=s["trips"], users=s["users"], km=round(s["km"], 1))}
+
+
+def current_admin(user=Depends(current_user)):
+    if user["role"] != "admin":
+        raise HTTPException(403, "Administrator access required.")
+    return user
+
+
+@app.get("/api/admin/live")
+def admin_live(response: Response, user=Depends(current_admin)):
+    response.headers["Cache-Control"] = "private, no-store"
+    jobs = db._q("""SELECT j.id, j.user_id, u.username, j.status, j.progress, j.found,
+                          t.id AS trip_id, j.potholes, j.created_at
+                   FROM jobs j JOIN users u ON u.id=j.user_id
+                   LEFT JOIN trips t ON t.id=j.trip_id AND t.user_id=j.user_id
+                   WHERE j.status != 'done' OR t.id IS NOT NULL
+                   ORDER BY CASE j.status WHEN 'processing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
+                            j.updated_at DESC LIMIT 30""")
+    now = time.monotonic()
+    with _preview_lock:
+        for uid in list(_watch_until):
+            if _watch_until[uid] <= now:
+                del _watch_until[uid]
+        _watch_until[user["id"]] = now + 5
+        for job in jobs:
+            if job.pop("user_id") == user["id"] and job["status"] == "processing":
+                job["preview"] = _previews.get(job["id"])
+    return dict(jobs=jobs, confidence=CONF, stride=2, cooldown=1.5, min_hits=2)
+
+
+@app.get("/api/admin/users")
+def admin_users(user=Depends(current_admin)):
+    """Read-only account inventory for authenticated administrators. Never return password material."""
+    return [dict(id=r["id"], username=r["username"], role=r["role"], active=bool(r["active"]),
+                 created_at=r["created_at"], consent_version=r["consent_version"], consent_at=r["consent_at"])
+            for r in db._q("SELECT id,username,role,active,created_at,consent_version,consent_at FROM users ORDER BY created_at DESC")]

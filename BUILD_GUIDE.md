@@ -1,4 +1,4 @@
-# Build RoadPulse 2.1
+# Build RoadPulse 2.2
 
 ## Android
 
@@ -16,6 +16,16 @@ On Windows run the following from the source root.
 On Unix use sh gradlew with the same tasks. CameraX 1.5.2 handles [Android 17 dynamic range profiles](https://developer.android.com/jetpack/androidx/releases/camera) that broke camera binding with 1.4.2. Android instrumentation uses Espresso 3.7.0 and AndroidX test JUnit 1.3.0. Earlier Espresso 3.5.1 attempted to access an unavailable input method on API 37. The debug and release folders are under app/build/outputs/apk. Release output is unsigned. Use a disposable API 37 emulator with a fresh install and no camera or location grants for connectedDebugAndroidTest. Avoid running it with personal devices attached. The screen tests use the public health endpoint and map tiles. They do not submit credentials.
 
 Before public release, set roadpulsePrivacyEmail in the local user Gradle properties to the monitored address, rebuild and check the notice. Empty configuration shows a pending contact. The syntax check does not verify a mailbox. Reconcile the text and server consent version before release. Sign only with an authorized production identity and verify with apksigner verify --verbose --print-certs.
+
+## Standalone release APKs
+
+For each version, assemble the complete release APK and sign it with the RoadPulse release key. Use the same package and a higher version code for updates. Stage only the signed APK and its SHA-256 file as Android release assets. Keep preview, unsigned and split packages out of the release folder.
+
+Use a disposable, booted Android emulator without RoadPulse installed. On Windows run the following with the appropriate APK path, version, code, emulator serial and AVD name. Pass --java with the path to the Studio JBR java.exe if necessary.
+
+    python tools/check_release.py path/to/signed.apk --version 2.2 --code 5 --serial emulator-5584 --avd YourDisposableAVD --output dist
+
+The check verifies the signer, alignment, version and package. It installs the APK alone, checks for one base APK, starts the launcher and checks the account fields and version label. It uninstalls its own installation afterward. For an existing GitHub asset, add --sha256 with the digest from the GitHub release. The check covers standalone installation and startup only. Check signed-in features separately before publishing.
 
 ## Local backend tests
 

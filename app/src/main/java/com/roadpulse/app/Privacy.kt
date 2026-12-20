@@ -81,7 +81,7 @@ fun ConsentScreen() {
         NoticeCard("What is kept",
             "For each pothole: its position, time and a processed picture, plus your trip list. These are kept until you delete them.")
         NoticeCard("Who can see it",
-            "Other users see pothole pins on the community map. They never see your name, your route or your video. The project admin can open trips for review and support.")
+            "Other users see pothole pins on the community map. Project admins can review accounts, upload progress, trips and saved snapshots. Only an admin uploading their own clip can preview sampled frames during analysis.")
         NoticeCard("Your control",
             "You can delete a single trip, or your whole account with everything attached to it, at any time: Trips tab, Delete my account and data.")
         NoticeCard("Please",

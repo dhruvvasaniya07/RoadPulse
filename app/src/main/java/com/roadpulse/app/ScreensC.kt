@@ -45,7 +45,7 @@ private sealed interface DetailLoad {
 }
 
 @Composable
-private fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
+internal fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
     var bmp by remember(tripId, n) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(tripId, n) {
         bmp = withContext(Dispatchers.IO) {
@@ -62,7 +62,7 @@ private fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
 }
 
 @Composable
-fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: () -> Unit, onMap: (MapRequest) -> Unit) {
+fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: () -> Unit, onMap: (MapRequest) -> Unit, readOnly: Boolean = false) {
     val scope = rememberCoroutineScope()
     var load by remember { mutableStateOf<DetailLoad>(DetailLoad.Loading) }
     var confirm by remember { mutableStateOf(false) }
@@ -113,7 +113,7 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                             PillButton("Show on map", {
                                 onMap(MapRequest(t.title, pins.map { MapPt(it.lat!!, it.lon!!, if (it.imuConfirmed) 1 else 0, "Pothole ${it.n}", "Confidence ${(it.confidence * 100).toInt()}%") }))
                             }, icon = R.drawable.ic_map, enabled = pins.isNotEmpty(), height = 40.dp)
-                            OutlinePill("Delete trip", { confirm = true }, color = rp.error, icon = R.drawable.ic_delete)
+                            if (!readOnly) OutlinePill("Delete trip", { confirm = true }, color = rp.error, icon = R.drawable.ic_delete)
                         }
                     }
                     if (err != null) item { Banner(err!!, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error) }

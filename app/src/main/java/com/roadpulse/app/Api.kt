@@ -87,7 +87,11 @@ object Api {
 
     /** Asks the server whether this user has accepted the CURRENT privacy notice (it changes when the notice text changes). */
     fun refreshMe() {
+        val token = Session.token
         val j = JSONObject(getJson("/api/me"))
+        if (Session.token != token) return
+        Session.role = j.getString("role")
+        Prefs.role = Session.role
         Session.setConsent(j.optBoolean("consent_ok", false), j.optString("consent_version", ""))
     }
 
@@ -157,6 +161,44 @@ object Api {
     }
 
     // ---------------------------------------------------------------- read
+    data class Account(val id: Int, val username: String, val role: String, val active: Boolean,
+                       val created: Double, val consent: String?, val consentAt: Double?)
+
+    fun accounts(): List<Account> {
+        val rows = JSONArray(getJson("/api/admin/users"))
+        return List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            Account(row.getInt("id"), row.getString("username"), row.getString("role"),
+                row.getBoolean("active"), row.getDouble("created_at"),
+                if (row.isNull("consent_version")) null else row.getString("consent_version"), row.dbl("consent_at"))
+        }
+    }
+
+    data class Sample(val frame: Int, val seconds: Double, val boxes: Int, val confidence: Double,
+                      val image: android.graphics.Bitmap)
+    data class AdminJob(val id: String, val username: String, val state: String, val progress: Float,
+                        val found: Int, val total: Int?, val tripId: Int?, val created: Double, val sample: Sample?)
+    data class Live(val jobs: List<AdminJob>, val confidence: Double, val stride: Int, val cooldown: Double, val hits: Int)
+
+    fun live(): Live {
+        val feed = JSONObject(getJson("/api/admin/live"))
+        val rows = feed.getJSONArray("jobs")
+        val jobs = List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            val frame = row.optJSONObject("preview")?.let { p ->
+                val jpg = android.util.Base64.decode(p.getString("jpeg"), android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size)?.let {
+                    Sample(p.getInt("frame"), p.getDouble("seconds"), p.getInt("boxes"), p.getDouble("confidence"), it)
+                }
+            }
+            AdminJob(row.getString("id"), row.getString("username"), row.getString("status"),
+                row.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f), row.optInt("found"),
+                if (row.isNull("potholes")) null else row.getInt("potholes"),
+                if (row.isNull("trip_id")) null else row.getInt("trip_id"), row.getDouble("created_at"), frame)
+        }
+        return Live(jobs, feed.getDouble("confidence"), feed.getInt("stride"), feed.getDouble("cooldown"), feed.getInt("min_hits"))
+    }
+
     private fun trip(o: JSONObject) = Trip(o.getInt("id"), o.optString("title"), o.getDouble("created_at"), o.optDouble("km", 0.0),
         o.optInt("potholes"), o.optInt("duration_s"), o.optString("vehicle"), o.optInt("imu_bumps"), o.optInt("imu_matched"),
         o.optString("source"), o.optString("username"))
