@@ -13,6 +13,8 @@ Privacy / storage rules built in:
 from __future__ import annotations
 
 import base64
+import csv
+import json
 import hashlib
 import hmac
 import os
@@ -23,6 +25,7 @@ import threading
 import time
 import logging
 import uuid
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -45,8 +48,27 @@ COMMUNITY_MIN_CONF = float(os.environ.get("ROADPULSE_COMMUNITY_MIN_CONF", "0.30"
 BLUR = os.environ.get("ROADPULSE_BLUR", "1") != "0"
 VEHICLES = ("two_wheeler", "auto", "car", "bus_truck")
 
-app = FastAPI(title="RoadPulse mobile API", version="2.2")
+app = FastAPI(title="RoadPulse mobile API", version="2.3")
 db.init_db()
+
+
+def _init_sessions():
+    # Keep pre-2.3 sessions on unchanged accounts. Revoke older tokens atomically
+    # when a password, role or enabled state changes through any database writer.
+    with closing(db._conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if "session_version" not in {row[1] for row in conn.execute("PRAGMA table_info(users)")}:
+            conn.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS invalidate_user_sessions
+            AFTER UPDATE OF pw_hash, role, active ON users
+            WHEN OLD.pw_hash != NEW.pw_hash OR OLD.role != NEW.role OR OLD.active != NEW.active
+            BEGIN
+                UPDATE users SET session_version = session_version + 1 WHERE id = NEW.id;
+            END""")
+
+
+_init_sessions()
+_account_lock = threading.Lock()
 
 
 # --------------------------------------------------------------------------- tokens
@@ -58,8 +80,9 @@ def _secret() -> bytes:
     return p.read_text().strip().encode()
 
 
-def make_token(uid: int) -> str:
-    body = base64.urlsafe_b64encode(f"{uid}:{int(time.time()) + TOKEN_DAYS * 86400}".encode()).decode()
+def make_token(uid: int, session_version: int) -> str:
+    expiry = int(time.time()) + TOKEN_DAYS * 86400
+    body = base64.urlsafe_b64encode(f"{uid}:{expiry}:{session_version}".encode()).decode()
     sig = hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()
     return f"{body}.{sig}"
 
@@ -70,14 +93,15 @@ def current_user(authorization: str = Header(default="")):
         good = hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig, good):
             raise ValueError
-        uid, exp = map(int, base64.urlsafe_b64decode(body).decode().split(":"))
+        fields = base64.urlsafe_b64decode(body).decode().split(":")
+        uid, exp, version = map(int, fields + ["0"] if len(fields) == 2 else fields)
         if exp < time.time():
             raise ValueError
     except Exception:
         raise HTTPException(401, "Please sign in again.")
     user = db.get_user(uid)
-    if user is None or not user["active"]:
-        raise HTTPException(401, "Account not available.")
+    if user is None or not user["active"] or user["session_version"] != version:
+        raise HTTPException(401, "Account access changed. Please sign in again.")
     return user
 
 
@@ -232,7 +256,7 @@ def _trip_json(t: dict, with_user: bool = False) -> dict:
 # --------------------------------------------------------------------------- endpoints
 @app.get("/api/health")
 def health():
-    return {"ok": True, "time": time.time(), "version": app.version}
+    return {"ok": True, "time": time.time(), "version": app.version, "build": 8}
 
 
 @app.post("/api/login")
@@ -243,7 +267,7 @@ def login(username: str = Form(...), password: str = Form(...)):
         raise HTTPException(403, str(ex))
     if user is None:
         raise HTTPException(401, "Wrong username or password.")
-    return {"token": make_token(user["id"]), "username": user["username"], "role": user["role"],
+    return {"token": make_token(user["id"], user["session_version"]), "username": user["username"], "role": user["role"],
             "consent_ok": db.consent_ok(user["id"]), "consent_version": db.CONSENT_VERSION}
 
 
@@ -275,7 +299,13 @@ def give_consent(version: str = Form(...), user=Depends(current_user)):
 @app.delete("/api/me")
 def delete_me(user=Depends(current_user)):
     """'Delete my data': removes the account, every trip, every detection and every snapshot."""
-    return {"ok": True, **db.delete_user_data(user["id"])}
+    with _account_lock:
+        current = db.get_user(user["id"])
+        if not current or current["session_version"] != user["session_version"]:
+            raise HTTPException(401, "Please sign in again.")
+        if current["role"] == "admin" and not db._other_active_admins(current["id"]):
+            raise HTTPException(409, "Make another account an active admin before deleting this account.")
+        return {"ok": True, **db.delete_user_data(user["id"])}
 
 
 @app.post("/api/trips")
@@ -350,7 +380,12 @@ def upload_trip(video: UploadFile = File(...), gps: UploadFile | None = File(Non
     se = rp.parse_time_value(start_epoch) if start_epoch.strip() else None
     veh = vehicle if vehicle in VEHICLES else ""
     job_id = uuid.uuid4().hex
-    db.job_create(job_id, user["id"], client_id.strip())
+    with _account_lock:
+        current = db.get_user(user["id"])
+        if not current or not current["active"] or current["session_version"] != user["session_version"]:
+            shutil.rmtree(d, ignore_errors=True)
+            raise HTTPException(401, "Account access changed. Please sign in again.")
+        db.job_create(job_id, user["id"], client_id.strip())
     threading.Thread(target=_run_job, args=(job_id, user, vp, gp, ip, title.strip(), se, veh, client_id.strip(),
                                             source if source in ("phone", "dashcam", "demo") else "phone"), daemon=True).start()
     return {"job_id": job_id}
@@ -391,6 +426,8 @@ def trip_snapshot(trip_id: int, n: int, user=Depends(current_user)):
     t = db.get_trip(trip_id, user)
     if t is None:
         raise HTTPException(404, "Trip not found.")
+    if not db._one("SELECT 1 FROM potholes WHERE trip_id=? AND n=?", (trip_id, n)):
+        raise HTTPException(404, "No snapshot.")
     p = Path(t["out_dir"]) / "snapshots" / f"pothole_{n:03d}.jpg"
     if db.TRIPS_DIR.resolve() not in p.resolve().parents or not p.exists():
         raise HTTPException(404, "No snapshot.")
@@ -399,10 +436,12 @@ def trip_snapshot(trip_id: int, n: int, user=Depends(current_user)):
 
 @app.delete("/api/trips/{trip_id}")
 def trip_delete(trip_id: int, user=Depends(current_user)):
-    try:
-        db.delete_trip(trip_id, user)
-    except PermissionError:
-        raise HTTPException(404, "Trip not found.")
+    with _account_lock:
+        try:
+            db.delete_trip(trip_id, user)
+            db._x("DELETE FROM jobs WHERE trip_id=?", (trip_id,))
+        except PermissionError:
+            raise HTTPException(404, "Trip not found.")
     return {"ok": True}
 
 
@@ -433,6 +472,117 @@ def current_admin(user=Depends(current_user)):
     if user["role"] != "admin":
         raise HTTPException(403, "Administrator access required.")
     return user
+
+
+def _check_actor(admin):
+    # Recheck after obtaining the lock in case a concurrent admin revoked access.
+    actor = db.get_user(admin["id"])
+    if not actor or not actor["active"] or actor["session_version"] != admin["session_version"]:
+        raise HTTPException(401, "Please sign in again.")
+    current_admin(actor)
+
+
+@app.post("/api/admin/users", status_code=201)
+def admin_create(username: str = Form(...), password: str = Form(...),
+                 role: str = Form(...), admin=Depends(current_admin)):
+    with _account_lock:
+        _check_actor(admin)
+        try:
+            uid = db.create_user(username, password, role)
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
+    return {"ok": True, "id": uid}
+
+
+@app.post("/api/admin/users/{uid}")
+def admin_change(uid: int, action: str = Form(...), password: str = Form(""),
+                 current_password: str = Form(""), admin=Depends(current_admin)):
+    with _account_lock:
+        _check_actor(admin)
+        target = db.get_user(uid)
+        if not target:
+            raise HTTPException(404, "Account no longer exists. Refresh the user list.")
+        if uid == admin["id"]:
+            if action != "reset_password":
+                raise HTTPException(409, "You cannot change your own role or disable your account.")
+            if not db.verify_login(admin["username"], current_password):
+                raise HTTPException(400, "Current password is incorrect.")
+        try:
+            if action in ("promote", "demote"):
+                db.set_role(uid, "admin" if action == "promote" else "user")
+            elif action in ("enable", "disable"):
+                db.set_active(uid, action == "enable")
+            elif action == "reset_password":
+                db.set_password(uid, password)
+            else:
+                raise HTTPException(400, "Unknown account action.")
+        except ValueError as ex:
+            raise HTTPException(400, str(ex))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/users/{uid}")
+def delete_account(uid: int, admin=Depends(current_admin)):
+    with _account_lock:
+        _check_actor(admin)
+        if uid == admin["id"]:
+            raise HTTPException(409, "Use your personal settings to manage your own account.")
+        with closing(db._conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone():
+                raise HTTPException(404, "Account not found.")
+            if conn.execute("SELECT 1 FROM jobs WHERE user_id=? AND status IN ('queued','processing')", (uid,)).fetchone():
+                raise HTTPException(409, "Wait for this account's uploads to finish.")
+            folders = [Path(r[0]).resolve() for r in conn.execute("SELECT out_dir FROM trips WHERE user_id=?", (uid,))]
+            if any(db.TRIPS_DIR.resolve() not in folder.parents for folder in folders):
+                raise HTTPException(409, "Unexpected storage path. Deletion cancelled.")
+            conn.execute("UPDATE potholes SET reviewed_by=NULL WHERE reviewed_by=?", (uid,))
+            conn.execute("DELETE FROM potholes WHERE user_id=?", (uid,))
+            conn.execute("DELETE FROM trips WHERE user_id=?", (uid,))
+            conn.execute("DELETE FROM jobs WHERE user_id=?", (uid,))
+            conn.execute("DELETE FROM users WHERE id=?", (uid,))
+        for folder in folders:
+            if folder.exists():
+                shutil.rmtree(folder)
+        return {"ok": True}
+
+
+@app.delete("/api/admin/trips/{trip_id}/detections/{n}")
+def delete_detection(trip_id: int, n: int, admin=Depends(current_admin)):
+    with _account_lock, closing(db._conn()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _check_actor(admin)
+        row = conn.execute("""SELECT t.out_dir,p.id FROM trips t JOIN potholes p ON p.trip_id=t.id
+                              WHERE t.id=? AND p.n=?""", (trip_id, n)).fetchone()
+        if not row:
+            raise HTTPException(404, "Detection not found.")
+        folder = Path(row["out_dir"]).resolve()
+        if db.TRIPS_DIR.resolve() not in folder.parents:
+            raise HTTPException(409, "Unexpected storage path.")
+        conn.execute("DELETE FROM potholes WHERE id=?", (row["id"],))
+        count, matched = conn.execute("SELECT COUNT(*),COALESCE(SUM(imu_confirmed),0) FROM potholes WHERE trip_id=?", (trip_id,)).fetchone()
+        conn.execute("UPDATE trips SET n_potholes=?,imu_matched=? WHERE id=?", (count, matched, trip_id))
+        conn.execute("UPDATE jobs SET found=?,potholes=? WHERE trip_id=?", (count, count, trip_id))
+        # Preserve original event numbers and route points in the exports.
+        table = folder / "potholes.csv"
+        if table.is_file():
+            with table.open(encoding="utf-8-sig", newline="") as src:
+                reader = csv.DictReader(src)
+                rows = [r for r in reader if int(r["id"]) != n]
+            with table.with_suffix(".csv.tmp").open("w", encoding="utf-8", newline="") as out:
+                writer = csv.DictWriter(out, fieldnames=reader.fieldnames)
+                writer.writeheader()
+                writer.writerows(rows)
+            table.with_suffix(".csv.tmp").replace(table)
+        geo = folder / "potholes.geojson"
+        if geo.is_file():
+            content = json.loads(geo.read_text(encoding="utf-8"))
+            content["features"] = [f for f in content["features"] if str(f["properties"].get("id")) != str(n)]
+            geo.with_suffix(".geojson.tmp").write_text(json.dumps(content), encoding="utf-8")
+            geo.with_suffix(".geojson.tmp").replace(geo)
+        (folder / "map.html").unlink(missing_ok=True)
+        (folder / "snapshots" / f"pothole_{n:03d}.jpg").unlink(missing_ok=True)
+        return {"ok": True}
 
 
 @app.get("/api/admin/live")

@@ -164,6 +164,26 @@ object Api {
     data class Account(val id: Int, val username: String, val role: String, val active: Boolean,
                        val created: Double, val consent: String?, val consentAt: Double?)
 
+    private fun submitAccount(path: String, fields: FormBody.Builder, token: String) {
+        val request = authed("/api/admin/users$path").header("Authorization", "Bearer $token")
+            .post(fields.build()).build()
+        quick.newCall(request).execute().use { check(it) }
+    }
+
+    fun createAccount(username: String, password: String, role: String, token: String) {
+        submitAccount("", FormBody.Builder().add("username", username.trim())
+            .add("password", password).add("role", role), token)
+    }
+
+    fun changeAccount(id: Int, action: String, password: String, currentPassword: String, token: String) {
+        val form = FormBody.Builder().add("action", action)
+        if (action == "reset_password") {
+            form.add("password", password)
+            if (currentPassword.isNotEmpty()) form.add("current_password", currentPassword)
+        }
+        submitAccount("/$id", form, token)
+    }
+
     fun accounts(): List<Account> {
         val rows = JSONArray(getJson("/api/admin/users"))
         return List(rows.length()) { i ->
@@ -226,6 +246,15 @@ object Api {
 
     fun deleteTrip(id: Int) {
         quick.newCall(authed("/api/trips/$id").delete().build()).execute().use { check(it) }
+    }
+
+    fun deleteDetection(id: Int, n: Int) {
+        quick.newCall(authed("/api/admin/trips/$id/detections/$n").delete().build()).execute().use { check(it) }
+    }
+
+    fun deleteUser(id: Int, token: String) {
+        val request = authed("/api/admin/users/$id").header("Authorization", "Bearer $token").delete().build()
+        quick.newCall(request).execute().use { check(it) }
     }
 
     fun community(): List<CommunityPoint> {

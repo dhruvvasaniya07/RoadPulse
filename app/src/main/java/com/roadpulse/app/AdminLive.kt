@@ -1,6 +1,8 @@
 package com.roadpulse.app
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +18,15 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun LivePanel(open: (Int) -> Unit) {
+    var demo by remember { mutableStateOf(true) }
+    ChipRow {
+        Chip("Live boxes", demo, { demo = true })
+        Chip("Azure processing", !demo, { demo = false })
+    }
+    if (demo) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { BoxDemo() }
+        return
+    }
     val ctx = LocalContext.current
     val lifecycle = (ctx as LifecycleOwner).lifecycle
     val token = Session.token

@@ -1,12 +1,18 @@
-# RoadPulse V2.2
+# RoadPulse V2.3
 
-RoadPulse 2.2 adds a native admin panel for accounts, trips, maps, detection snapshots and live processing. Admins can preview sampled frames with detection boxes on their own uploads. Driver accounts open the regular recording interface.
+Open **Admin panel > Live > Live boxes** to select a video and run YOLOv8s on the phone. The demo samples five frames per video second and displays boxes and confidence scores without uploading the clip. **Azure processing** shows server jobs.
+
+Admins can delete individual detections, entire trips or accounts and their associated server data. Account deletion requires typing the username. Recordings saved on phones remain on those devices.
+
+Version 2.3 adds account creation, access controls and password resets in the Users tab. Changes to an account revoke its prior sessions. The video converter handles small end-time differences and retries larger timing discrepancies while preserving every input frame.
+
+RoadPulse includes a native admin panel for accounts, trips, maps, detection snapshots and live processing. Admins can preview sampled frames with detection boxes on their own uploads. Driver accounts open the regular recording interface.
 
 **Pre-release for testing only.** Physical-device testing and verification of a monitored privacy contact are pending. Production verification is incomplete.
 
-Install [RoadPulse_v2.2_release.apk](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.2.0/RoadPulse_v2.2_release.apk) directly on Android 8 or newer. No earlier install is required. Compare the SHA-256 checksum before installing. Debug builds use a different signing key. Back up recordings before switching builds because uninstalling removes app data.
+Install RoadPulse_v2.3_release.apk directly on Android 8 or newer. No earlier install is required. Compare the SHA-256 checksum before installing. Debug builds use a different signing key. Back up recordings before switching builds because uninstalling removes app data.
 
-The app points to the live service and automatic upload defaults to on. Disable it before testing. Use synthetic data and keep test content off the production service. No backend deployment is included.
+The app points to the live service and automatic upload defaults to on. Disable it before testing. Use synthetic data and keep test content off the production service. Account management requires the 2.3 API. For a recording that previously failed conversion, update in place and use Retry on the Upload screen.
 
 RoadPulse helps drivers document possible potholes and see where multiple reports agree. A phone records road video and time-aligned motion and location data. GPS gaps, lighting, device mounting and camera vibration all affect the result. A pin is an estimate, not a surveyed road defect.
 

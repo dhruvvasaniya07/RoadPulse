@@ -89,9 +89,10 @@ fun ConsentScreen() {
         Txt("Questions or requests: ${AppConfig.PRIVACY_CONTACT}", RpT.labelSm, rp.onSurfaceVariant)
 
         if (msg != null) Banner(msg!!, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error, "Could not save your choice")
-        CheckRow("I have read this and I agree", agreed) { agreed = it }
-        PillButton("Agree and continue", { accept() }, Modifier.fillMaxWidth(), icon = R.drawable.ic_verified_user, enabled = agreed, busy = busy)
-        TextAction("Decline and sign out", { Session.signOut() }, Modifier.align(Alignment.CenterHorizontally), color = rp.onSurfaceVariant)
+        CheckRow("I have read this and I agree", agreed, enabled = !busy) { agreed = it }
+        PillButton("Agree and continue", { accept() }, Modifier.fillMaxWidth(), icon = R.drawable.ic_verified_user,
+            container = rp.secondary, content = rp.onSecondary, enabled = agreed, busy = busy)
+        if (!busy) TextAction("Decline and sign out", { Session.signOut() }, Modifier.align(Alignment.CenterHorizontally), color = rp.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
     }
 }

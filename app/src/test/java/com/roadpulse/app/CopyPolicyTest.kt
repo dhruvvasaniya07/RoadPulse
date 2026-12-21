@@ -30,9 +30,16 @@ class CopyPolicyTest {
         assertTrue(spaceForCopy(7_200_000_000, 0) > Int.MAX_VALUE)
     }
 
-    @Test fun timingRemainsStrict() {
+    @Test fun timingAllowsFrameRoundingButRejectsDriftAndTruncation() {
         assertTrue(validTiming(60_000_000, 59_999_000))
-        assertFalse(validTiming(60_000_000, 60_001_001))
+        assertTrue(validTiming(60_000_000, 60_001_001))
+        assertTrue(validTiming(60_000_000, 59_966_667))
+        assertTrue(validTiming(180_041_000, 180_000_011))
+        assertTrue(validTiming(60_000_000, 60_080_000))
+        assertFalse(validTiming(60_000_000, 60_080_001))
+        assertFalse(validTiming(1_000_000, 940_000))
+        assertFalse(validTiming(3_600_000_000, 3_599_000_000))
+        assertFalse(validTiming(0, 1))
         assertFalse(validTiming(1, 0))
         assertEquals(25L, 1_000_000 / FRAME_INTERVAL_US)
     }

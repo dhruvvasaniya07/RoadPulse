@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -47,6 +49,17 @@ internal fun AdminPanel(onDriver: () -> Unit) {
     var busy by remember { mutableStateOf(true) }
     var query by rememberSaveable { mutableStateOf("") }
     var owner by rememberSaveable { mutableStateOf<String?>(null) }
+    var editor by remember { mutableStateOf<AccountEditor?>(null) }
+    val messages = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    editor?.let { edit ->
+        AccountDialog(edit, { editor = null }) { message ->
+            editor = null
+            if (edit.account == null) query = ""
+            refresh++
+            scope.launch { messages.showSnackbar(message) }
+        }
+    }
     fun navigate(next: Panel, filter: String? = null) {
         query = ""
         owner = filter
@@ -88,7 +101,7 @@ internal fun AdminPanel(onDriver: () -> Unit) {
         return
     }
     if (detail != null) {
-        TripDetailScreen(detail, connected, bell, { trip = null }, { map = it }, readOnly = true)
+        TripDetailScreen(detail, connected, bell, { trip = null; refresh++ }, { map = it }, adminReview = true)
         return
     }
     Column(Modifier.fillMaxSize().background(rp.background).safeDrawingPadding().imePadding()
@@ -151,6 +164,10 @@ internal fun AdminPanel(onDriver: () -> Unit) {
                 if (current.trips.isEmpty()) item { Txt("No trips yet.", RpT.bodyMd) }
                 items(current.trips.take(4), key = { it.id }) { t -> TripCard(t, true) { open(t.id) } }
             } else {
+                if (tab == Panel.Users) item {
+                    PillButton("Create account", { editor = AccountEditor(null) }, Modifier.fillMaxWidth(),
+                        icon = R.drawable.ic_add_circle, enabled = !busy && error == null)
+                }
                 item { Field(if (tab == Panel.Users) "Find a username" else "Find a trip or username", query, { query = it }) }
                 val term = query.trim()
                 if (tab == Panel.Users) {
@@ -158,16 +175,20 @@ internal fun AdminPanel(onDriver: () -> Unit) {
                     if (users.isEmpty()) item { Txt("No matching users.", RpT.bodyMd) }
                     items(users, key = { it.id }) { user ->
                         val records = current.byUser[user.username].orEmpty()
-                        Card1(Modifier.fillMaxWidth(), onClick = { navigate(Panel.Trips, user.username) }) {
+                        Card1(Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Txt(user.username, RpT.titleMd, modifier = Modifier.weight(1f))
-                                    Tag(if (user.active) user.role else "Disabled", rp.surfaceHigh, rp.onSurfaceVariant)
+                                    Tag(if (user.active) user.role else "${user.role} · disabled", rp.surfaceHigh, rp.onSurfaceVariant)
                                 }
                                 Txt("${records.size} trips  ·  ${records.sumOf { it.potholes }} detections", RpT.bodyMd)
                                 Txt("Account #${user.id}  ·  Joined ${Fmt.date((user.created * 1000).toLong())}", RpT.bodySm, rp.onSurfaceVariant)
                                 Txt(user.consentAt?.let { "Consent ${user.consent.orEmpty()}  ·  ${Fmt.date((it * 1000).toLong())}" }
                                     ?: "No consent recorded", RpT.bodySm, rp.onSurfaceVariant)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextAction("View trips", { navigate(Panel.Trips, user.username) })
+                                    OutlinePill("Manage", { editor = AccountEditor(user) }, enabled = !busy && error == null)
+                                }
                             }
                         }
                     }
@@ -185,6 +206,7 @@ internal fun AdminPanel(onDriver: () -> Unit) {
                 }
             }
         }
+        SnackbarHost(messages)
         OutlinePill("Driver mode", onDriver, Modifier.fillMaxWidth().padding(bottom = 8.dp), R.drawable.ic_directions_car)
     }
 }

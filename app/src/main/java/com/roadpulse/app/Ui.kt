@@ -29,6 +29,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,15 +105,17 @@ fun Bar(progress: Float, color: Color, modifier: Modifier = Modifier, height: Dp
 fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null,
                container: Color = rp.primary, content: Color = rp.onPrimary, enabled: Boolean = true, busy: Boolean = false,
                height: Dp = 48.dp) {
+    val fill = if (enabled || busy) container else rp.surfaceHighest
+    val ink = if (enabled || busy) content else rp.onSurfaceVariant
     Row(
-        modifier.heightIn(min = height).clip(RpShape.full).background(container).alpha(if (enabled) 1f else 0.4f)
-            .clickable(enabled = enabled && !busy, onClick = onClick).padding(horizontal = 24.dp),
+        modifier.heightIn(min = maxOf(height, 48.dp)).clip(RpShape.full).background(fill)
+            .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = content)
-        else if (icon != null) Ic(icon, content, 20.dp)
+        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ink)
+        else if (icon != null) Ic(icon, ink, 20.dp)
         if (busy || icon != null) Spacer(Modifier.width(8.dp))
-        Txt(text, RpT.labelLg, content)
+        Txt(text, RpT.labelLg, ink)
     }
 }
 
@@ -117,12 +123,13 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 fun OutlinePill(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, @DrawableRes icon: Int? = null,
                 color: Color = rp.primary, enabled: Boolean = true, height: Dp = 40.dp) {
     Row(
-        modifier.heightIn(min = height).clip(RpShape.full).border(1.dp, rp.outline, RpShape.full).alpha(if (enabled) 1f else 0.4f)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 20.dp),
+        modifier.heightIn(min = maxOf(height, 48.dp)).clip(RpShape.full).border(1.dp, if (enabled) rp.outline else rp.outlineVariant, RpShape.full)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) { Ic(icon, color, 18.dp); Spacer(Modifier.width(8.dp)) }
-        Txt(text, RpT.labelLg, color)
+        val ink = if (enabled) color else rp.onSurfaceVariant
+        if (icon != null) { Ic(icon, ink, 18.dp); Spacer(Modifier.width(8.dp)) }
+        Txt(text, RpT.labelLg, ink)
     }
 }
 
@@ -156,29 +163,34 @@ fun ChipRow(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 fun SwitchRow(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Txt(title, RpT.bodyMd)
             if (sub != null) Txt(sub, RpT.bodySm, rp.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked, onChange)
+        Switch(checked, null)
     }
 }
 
 @Composable
-fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onChange)
+fun CheckRow(text: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, null, Modifier.size(48.dp), enabled = enabled)
         Txt(text, RpT.bodyMd)
     }
 }
 
 @Composable
 fun Field(label: String, value: String, onChange: (String) -> Unit, @DrawableRes leading: Int? = null, password: Boolean = false,
-          trailing: (@Composable () -> Unit)? = null, mono: Boolean = false, modifier: Modifier = Modifier, error: Boolean = false) {
+          trailing: (@Composable () -> Unit)? = null, mono: Boolean = false, modifier: Modifier = Modifier, error: Boolean = false,
+          enabled: Boolean = true) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, singleLine = true, isError = error,
+        value = value, onValueChange = onChange, singleLine = true, isError = error, enabled = enabled,
+        keyboardOptions = if (password) androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+        ) else androidx.compose.foundation.text.KeyboardOptions.Default,
         label = { Txt(label, RpT.labelMd, rp.onSurfaceVariant) },
         leadingIcon = if (leading != null) ({ Ic(leading, rp.onSurfaceVariant, 20.dp) }) else null,
         trailingIcon = trailing,
@@ -237,7 +249,7 @@ fun EmptyState(@DrawableRes icon: Int, title: String, body: String, modifier: Mo
 fun TopBar(title: String, serverOk: Boolean?, onBell: () -> Unit, onBack: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
-            Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onBack), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_arrow_back, rp.onSurface) }
+            Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = "Back" }.clickable(onClick = onBack), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_arrow_back, rp.onSurface) }
         }
         Txt(title, RpT.headlineSm, modifier = Modifier.weight(1f), maxLines = 1)
         val ok = serverOk
@@ -248,7 +260,7 @@ fun TopBar(title: String, serverOk: Boolean?, onBell: () -> Unit, onBack: (() ->
                 null -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = rp.outline)
             }
         }
-        Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onBell), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_notifications, rp.onSurfaceVariant) }
+        Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = "Notification settings" }.clickable(onClick = onBell), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_notifications, rp.onSurfaceVariant) }
     }
 }
 

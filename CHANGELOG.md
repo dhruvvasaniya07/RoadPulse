@@ -1,5 +1,13 @@
 # Change history
 
+## 2.3 (version code 8)
+
+Open **Admin panel > Live > Live boxes** to select a video and run YOLOv8s on the phone. The demo samples five frames per video second and displays boxes and confidence scores without uploading the clip. **Azure processing** shows server jobs.
+
+Admins can delete individual detections, entire trips or accounts and their associated server data. Account deletion requires typing the username. Recordings saved on phones remain on those devices.
+
+Admins can create accounts, manage access and reset passwords. The Android upload converter tolerates small frame rounding differences and retries larger discrepancies with full frame timing.
+
 ## 2.2 (pre-release, version code 5)
 
 Admin accounts open a separate dashboard with users, trips, detection images, maps and live job status. Admins can watch sampled frames from their own uploads and switch to driver mode. Phone clips without usable GPS can still be analysed and remain off the map.

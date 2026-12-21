@@ -1,4 +1,4 @@
-# Build RoadPulse 2.2
+# Build RoadPulse 2.3
 
 ## Android
 
@@ -23,7 +23,7 @@ For each version, assemble the complete release APK and sign it with the RoadPul
 
 Use a disposable, booted Android emulator without RoadPulse installed. On Windows run the following with the appropriate APK path, version, code, emulator serial and AVD name. Pass --java with the path to the Studio JBR java.exe if necessary.
 
-    python tools/check_release.py path/to/signed.apk --version 2.2 --code 5 --serial emulator-5584 --avd YourDisposableAVD --output dist
+    python tools/check_release.py path/to/signed.apk --version 2.3 --code 8 --serial emulator-5584 --avd YourDisposableAVD --output dist
 
 The check verifies the signer, alignment, version and package. It installs the APK alone, checks for one base APK, starts the launcher and checks the account fields and version label. It uninstalls its own installation afterward. For an existing GitHub asset, add --sha256 with the digest from the GitHub release. The check covers standalone installation and startup only. Check signed-in features separately before publishing.
 
