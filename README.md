@@ -1,47 +1,99 @@
-# RoadPulse V2.1
+# RoadPulse
 
-This version adds dashcam recording, local playback, separate registration and sign-in, and 720p H.264 upload copies with decoder fallback. Original recordings stay at their recorded resolution during conversion. Normal retention rules still apply.
+**Road health monitoring and pothole detection for Android**
 
-**Pre-release for testing only.** Physical-device testing and verification of a monitored privacy contact are pending. Production verification is incomplete.
+RoadPulse is an engineering prototype that helps drivers record road conditions, analyse possible defects using computer vision and view community reports on a map. Detection locations are estimates, not surveyed measurements or navigation safety guarantees.
 
-Install [RoadPulse_v2.1_release.apk](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.1.0/RoadPulse_v2.1_release.apk) directly on Android 8 or newer. No earlier install is required. Compare the SHA-256 checksum before installing. Debug builds use a different signing key. Back up recordings before switching builds because uninstalling removes app data.
+## Download the Android app
 
-The app points to the live service and automatic upload defaults to on. Disable it before testing. Use synthetic data and keep test content off the production service. No backend deployment is included.
-
-RoadPulse helps drivers document possible potholes and see where multiple reports agree. A phone records road video and time-aligned motion and location data. GPS gaps, lighting, device mounting and camera vibration all affect the result. A pin is an estimate, not a surveyed road defect.
-
-## From phone to map
-
-1. MainActivity hosts Compose screens for authentication, consent, recording, uploads, trips and the map. Core holds the fixed HTTPS endpoint and session state.
-2. CameraController and RecordingService own CameraX preview and HD recording, overlay time, position and speed and write segmented files. The service receives fused location updates and motion events. Loop mode discards unflagged footage. Review settings before recording.
-3. BumpDetector uses acceleration. DeadReckoner uses gravity and gyro when available to bridge short gaps. The app stores bump events and position estimates, not a raw gyroscope stream.
-4. WorkManager schedules uploads with network constraints. OkHttp sends video, optional GPS and motion data. A client ID supports retries. The worker polls an analysis job.
-5. FastAPI authenticates users and stores records in SQLite. The pipeline refines GPS, tries metadata and printed overlays when needed, matches motion events and runs model inference. Processing attempts snapshot anonymization and removes temporary video in cleanup.
-6. Trip details show detections and uncertainty. The osmdroid map uses OpenStreetMap tiles, report counts and circles for uncertain locations. Dashboard figures are summaries of contributed trips. There is no independently validated road-health score.
-
-## API
-
-Base URL is https://roadpulse-dhruv.indiasouthcentral.cloudapp.azure.com. The public schema is at /openapi.json. All paths below start with /api. Private calls use the Authorization header with a Bearer token.
-
-| Method and path | Input and result |
+| Current testing release | RoadPulse v2.3 — Driver edition, build 10 |
 | --- | --- |
-| GET /health | Public status, time and backend version |
-| POST /register and POST /login | Public form fields username and password. Login returns token, role and consent state |
-| GET /me | Account and consent status including consent_version |
-| POST /consent | Form version matching 2026-12-v1. A stale version returns 409 |
-| DELETE /me | Confirmed account and server data removal |
-| POST /trips | Multipart video, optional gps and imu_file, title, start_epoch, vehicle, client_id and source. Returns job_id |
-| GET /jobs/{job_id} | Status, progress, found, trip_id, potholes and error |
-| GET /trips | Own trips by default. Admin scope=all |
-| GET /trips/{trip_id} | Metadata and potholes_list |
-| DELETE /trips/{trip_id} | Confirmed server trip removal |
-| GET /trips/{trip_id}/snapshots/{n} | Authorized JPEG |
-| GET /stats and GET /community | Personal and aggregate statistics, or community points |
+| Android | 8.0 or newer |
+| APK | Signed driver build (14.1 MB) |
+| Status | Pre-release for testing |
 
-Common responses include 400 for bad input, 401 for invalid sessions, 403 for restricted operations, 404 for unavailable records, 413 for oversized uploads and 422 for form validation. Retry temporary network failures. Check consent before retrying rejected uploads.
+**[Download RoadPulse v2.3 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3.0/RoadPulse_v2.3_user_build10.apk)** · [Release notes](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3.0) · [Checksum file](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3.0/RoadPulse_v2.3_user_build10.apk.sha256)
 
-## Operations
+SHA-256 (APK, as listed by GitHub):
 
-The existing hosted system uses Caddy, systemd, Uvicorn and SQLite on Ubuntu. The API still reports 2.0. Local source changes require a separate review before any deployment. The existing web dashboard is retained from the previous repository version. Its compatibility with the V5 backend has not been verified. Review the Compose template before deployment.
+```text
+182ed4a20c55dffd0f5a143bed47421030e33ae120d082b631193dfd3448e84f
+```
 
-See [Build guide](BUILD_GUIDE.md), [Security](SECURITY.md), [Change history](CHANGELOG.md), [Release notes](RELEASE_NOTES.md) and [Tests](TEST_REPORT.md).
+### Installation and testing
+
+1. Download the APK from the release above and check its SHA-256 against the published checksum.
+2. Install on an Android 8.0+ device. A previous installation is not required. Android may ask for permission to install from the downloading app.
+3. An earlier compatible driver build can be upgraded in place. Back up important recordings before changing builds; uninstalling can remove local app data.
+4. Review the privacy notice and automatic-upload preference before recording or uploading anything. Use synthetic or non-sensitive test footage.
+
+Build 10 passed clean installation and upgrade from driver build 8 on an Android 17 emulator. Physical-device playback verification remains pending. This is not a completed production release.
+
+## What RoadPulse does
+
+- **Record road conditions:** Android camera footage, location and motion information support trip documentation.
+- **Review local recordings:** Drivers can view recorded clips and work with their trip history.
+- **Analyse road defects:** The backend processes submitted footage to identify possible potholes and associate detections with estimated locations.
+- **View community reports:** A map presents road reports from contributed trips. Detection and position accuracy depend on camera placement, lighting, motion and GPS quality.
+- **Access processed footage:** With consent, successfully processed new uploads may be available for later viewing by the trip owner and authorized project administrators. This is a change from the older temporary-video-only workflow.
+
+## Privacy and security
+
+- Read the current in-app notice before uploading. Once consent is given, a video-only copy of a successfully processed new upload is retained for authorized access. The retained copy has no audio; faces and vehicle registration plates may still appear.
+- The trip owner and authorized project administrators can access retained footage. Older trips without archived video require a fresh import of the original recording to make footage available.
+- Check automatic-upload settings before testing. Do not assume that processing or removing temporary files deletes all retained copies.
+- Back up footage before uninstalling. Removing server records does not necessarily remove recordings stored on the device.
+- Do not post credentials, private footage, precise travel history or account records in public issues. A verified privacy mailbox is not yet confirmed in the repository's security documentation.
+
+See [Security and privacy](SECURITY.md). The privacy terms for the active service are the ones presented in the app. Production readiness, privacy-contact verification and remaining real-device tests must be completed separately.
+
+## How the system works
+
+```mermaid
+flowchart TD
+    A[Android camera and location/motion data] --> B[Local recordings and trip metadata]
+    B --> C[Consent and upload selection]
+    C --> D[Backend video analysis]
+    D --> E[Possible pothole detections and estimated locations]
+    E --> F[Trip results and community map]
+    D --> G[Authorized retained footage when applicable]
+```
+
+The Android client uses Kotlin, Jetpack Compose, CameraX and WorkManager. The checked-in backend architecture uses FastAPI, SQLite and a computer-vision inference pipeline. These describe project architecture; they do not establish which backend version is currently running on Azure.
+
+## Source code and development
+
+| Source | Purpose |
+| --- | --- |
+| [Driver build 10 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Source distribution corresponding to the current driver APK. |
+| [v2.3.0 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3.0) | Original tagged release; automatic GitHub ZIP/TAR downloads correspond to this tag, not necessarily build 10. |
+| [`master`](https://github.com/dhruvvasaniya07/RoadPulse/tree/master) | Earlier V2.1/V5 project source and historical backend/deployment documentation. |
+
+The build 10 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
+
+For earlier source and deployment work, consult the branch-specific documents:
+
+- [Getting started](START_HERE.md)
+- [Build guide](BUILD_GUIDE.md)
+- [Changelog](CHANGELOG.md)
+- [Release notes](RELEASE_NOTES.md)
+- [Test report](TEST_REPORT.md)
+- [Security](SECURITY.md)
+
+These documents describe the versions in their respective source tree and may not reflect the current driver build or hosted service. Keep keys, signing material, credentials, databases, recordings and other private data out of version control.
+
+## Release history
+
+| Release | Highlights |
+| --- | --- |
+| [v2.3.0 — build 10](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3.0) | Current driver testing build; consent-based access to saved processed footage. |
+| [v2.2.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.2.0) | Native admin panel, trip and account views, detection snapshots and live processing previews. |
+| [v2.1.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.1.0) | Dashcam recording, local playback, registration and sign-in separation, 720p H.264 upload conversion. |
+| [v2.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.0) | Earlier Android release with consent and account-data controls. |
+| [v1.0.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v1.0.0) | Initial working Android prototype. |
+
+[View all releases](https://github.com/dhruvvasaniya07/RoadPulse/releases)
+
+## Project status
+
+RoadPulse is an evolving engineering prototype. Test results, model limitations, privacy and dependency reviews should be considered before any production deployment.
