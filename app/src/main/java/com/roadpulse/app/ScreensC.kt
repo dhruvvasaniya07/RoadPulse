@@ -62,11 +62,10 @@ internal fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
 }
 
 @Composable
-fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: () -> Unit, onMap: (MapRequest) -> Unit, adminReview: Boolean = false) {
+fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: () -> Unit, onMap: (MapRequest) -> Unit) {
     val scope = rememberCoroutineScope()
     var load by remember { mutableStateOf<DetailLoad>(DetailLoad.Loading) }
     var confirm by remember { mutableStateOf(false) }
-    var remove by remember(id) { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
@@ -114,7 +113,7 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                             PillButton("Show on map", {
                                 onMap(MapRequest(t.title, pins.map { MapPt(it.lat!!, it.lon!!, if (it.imuConfirmed) 1 else 0, "Pothole ${it.n}", "Confidence ${(it.confidence * 100).toInt()}%") }))
                             }, icon = R.drawable.ic_map, enabled = pins.isNotEmpty(), height = 40.dp)
-                            OutlinePill("Delete trip", { remove = null; confirm = true }, color = rp.error, icon = R.drawable.ic_delete)
+                            OutlinePill("Delete trip", { confirm = true }, color = rp.error, icon = R.drawable.ic_delete)
                         }
                     }
                     if (err != null) item { Banner(err!!, rp.errorContainer, rp.onErrorContainer, R.drawable.ic_error) }
@@ -133,10 +132,6 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                                         if (p.locClass.isNotBlank()) Tag(locLabel(p.locClass, p.locRadiusM), if (p.locClass == "good") rp.surfaceHigh else rp.warningContainer, if (p.locClass == "good") rp.onSurfaceVariant else rp.onWarningContainer)
                                     }
                                     if (p.localTime.isNotBlank()) Txt(p.localTime, RpT.labelSm, rp.onSurfaceVariant)
-                                    if (adminReview && Session.isAdmin) TextAction("Delete detection", {
-                                        remove = p.n
-                                        confirm = true
-                                    }, color = rp.error)
                                 }
                             }
                         }
@@ -144,22 +139,22 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                 }
                 if (confirm) AlertDialog(
                     onDismissRequest = { if (!busy) confirm = false }, containerColor = rp.surfaceHigh, shape = RpShape.dialog,
-                    title = { Txt(remove?.let { "Delete detection #$it?" } ?: "Delete this trip?", RpT.headlineSm) },
+                    title = { Txt("Delete this trip?", RpT.headlineSm) },
                     text = {
-                        val what = if (remove == null) "the trip and all its detections and snapshots" else "this detection and its snapshot"
+                        val what = "the trip, archived video, detections and snapshots"
                         Txt("${t.username} · ${t.title}\nRemove $what from Azure and update the map? This cannot be undone.", RpT.bodyMd, rp.onSurfaceVariant)
                     },
                     confirmButton = { TextButton(enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
-                            val n = remove
+
                             try {
-                                withContext(Dispatchers.IO) { if (n == null) Api.deleteTrip(id) else Api.deleteDetection(id, n) }
+                                withContext(Dispatchers.IO) { Api.deleteTrip(id) }
                                 Bus.changed()
                                 busy = false
                                 confirm = false
                                 err = null
-                                if (n == null) onBack() else reload++
+                                onBack()
                             }
                             catch (e: Exception) { err = friendlyError(e); busy = false; confirm = false }
                         }

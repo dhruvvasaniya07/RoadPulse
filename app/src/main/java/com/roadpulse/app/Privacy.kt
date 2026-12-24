@@ -77,11 +77,11 @@ fun ConsentScreen() {
         NoticeCard("What is collected",
             "The app uses your username and checks GPS accuracy on the Record screen. Recordings include video, location, speed and motion events. Queued uploads can continue in the background. Map tiles are requested from OpenStreetMap.")
         NoticeCard("What the server does",
-            "It looks for potholes in the video. It attempts to obscure faces and plates in snapshots, but may miss them. The server normally removes the uploaded video after processing.")
+            "It looks for potholes in the video. It attempts to obscure faces and plates in snapshots, but may miss them.")
         NoticeCard("What is kept",
-            "For each pothole: its position, time and a processed picture, plus your trip list. These are kept until you delete them.")
+            "The server keeps a copy of each successfully analysed upload without audio. It also keeps your trip list and the position, time and processed snapshot of each pothole. These stay until you delete the trip or your account.")
         NoticeCard("Who can see it",
-            "Other users see pothole pins on the community map. Project admins can review accounts, upload progress, trips and saved snapshots. Only an admin uploading their own clip can preview sampled frames during analysis.")
+            "You and project admins can access your saved videos. Faces and plates may be visible in the saved video. Other users see pothole pins on the community map. Project admins can review accounts, upload progress, trips and saved snapshots. Only an admin uploading their own clip can preview sampled frames during analysis.")
         NoticeCard("Your control",
             "You can delete a single trip, or your whole account with everything attached to it, at any time: Trips tab, Delete my account and data.")
         NoticeCard("Please",
@@ -121,7 +121,7 @@ fun PrivacyActions() {
         onDismissRequest = { if (!busy) ask = false }, containerColor = rp.surfaceHigh, shape = RpShape.dialog,
         title = { Txt("Delete everything?", RpT.headlineSm) },
         text = {
-            Txt("Your account, all your trips, every pothole you reported and their pictures are erased from the server and disappear from the community map. This cannot be undone. Recordings still waiting on this phone are not touched.",
+            Txt("Your account, all your trips, archived videos, every pothole you reported and their pictures are erased from the server and disappear from the community map. This cannot be undone. Recordings still waiting on this phone are not touched.",
                 RpT.bodyMd, rp.onSurfaceVariant)
         },
         confirmButton = {

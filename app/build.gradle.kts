@@ -19,7 +19,7 @@ android {
         applicationId = "com.roadpulse.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
+        versionCode = 10
         versionName = "2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -45,7 +45,6 @@ android {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

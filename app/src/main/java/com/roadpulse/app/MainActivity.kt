@@ -47,17 +47,13 @@ fun Root() {
         if (!Session.loggedIn) { SystemBars(dark); LoginScreen() }
         else if (!Session.consentOk) { SystemBars(dark); ConsentScreen() }          // nothing is recorded or uploaded before this
         else key(Session.token) {
-            var driver by rememberSaveable(Session.isAdmin) { mutableStateOf(false) }
-            if (Session.isAdmin && !driver && !RecState.recording) {
-                SystemBars(dark)
-                AdminPanel { driver = true }
-            } else Shell(dark, mode, { driver = false }) { mode = it; Prefs.theme = it }
+            Shell(dark, mode) { mode = it }
         }
     }
 }
 
 @Composable
-private fun Shell(appDark: Boolean, themeMode: Int, onAdmin: () -> Unit, onTheme: (Int) -> Unit) {
+private fun Shell(appDark: Boolean, themeMode: Int, onTheme: (Int) -> Unit) {
     val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var detailId by remember { mutableStateOf<Int?>(null) }
@@ -96,10 +92,6 @@ private fun Shell(appDark: Boolean, themeMode: Int, onAdmin: () -> Unit, onTheme
                             1 -> UploadScreen(serverOk, { bell() }, { tab = 0 }, { detailId = it })
                             else -> TripsScreen(serverOk, { bell() }, { detailId = it }, { map = MapRequest("Community map", null) }, { tab = 0 }, { tab = 1 }, themeMode, onTheme)
                         }
-                    }
-                    if (Session.isAdmin && !RecState.recording) {
-                        TextAction("Admin panel", onAdmin, Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally),
-                            icon = R.drawable.ic_verified_user)
                     }
                     BottomBar(tab, RecState.recording) { tab = it }
                 }
