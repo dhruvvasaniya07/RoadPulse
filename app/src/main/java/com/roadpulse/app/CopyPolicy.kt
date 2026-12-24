@@ -21,8 +21,14 @@ internal fun spaceForCopy(durationUs: Long, sidecars: Long): Long {
     return Math.addExact(Math.addExact(video, video / 5), Math.addExact(sidecars, 8L shl 20))
 }
 
-internal fun validTiming(sourceUs: Long, outputUs: Long) =
-    sourceUs > 0 && outputUs > 0 && kotlin.math.abs(sourceUs - outputUs) <= 1_000
+// The end of the last encoded sample can be rounded to a frame boundary.
+// Allow up to two 25 fps intervals, capped at 1% for short clips. Never let
+// a long recording accumulate a proportional allowance for clock drift.
+internal fun validTiming(sourceUs: Long, outputUs: Long): Boolean {
+    if (sourceUs <= 0 || outputUs <= 0) return false
+    val tolerance = (sourceUs / 100).coerceIn(1_000L, 2 * FRAME_INTERVAL_US)
+    return kotlin.math.abs(sourceUs - outputUs) <= tolerance
+}
 
 internal fun codecRetry(code: Int, failedName: String?, attempt: Int) =
     attempt == 0 && !failedName.isNullOrBlank() && code in listOf(3002, 4001, 4002, 4003)

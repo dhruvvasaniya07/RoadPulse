@@ -78,7 +78,7 @@ object Session {
     val isAdmin: Boolean get() = role == "admin"
 
     fun load() { token = Prefs.token; username = Prefs.username; role = Prefs.role; consentVersion = Prefs.notice; consentOk = Prefs.consentOk && consentVersion == NOTICE }
-    const val NOTICE = "2026-12-v1"
+    const val NOTICE = "2026-12-video-retention"
     fun setConsent(ok: Boolean, version: String) {
         consentVersion = version
         consentOk = ok && version == NOTICE

@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -114,7 +116,9 @@ fun LoginScreen() {
             if (user.isNotEmpty() && !checks.usernameOk) rp.error else rp.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
         Field("Password", pass, { pass = it }, leading = R.drawable.ic_lock, password = !showPass, error = msg != null, trailing = {
-            Box(Modifier.size(48.dp).clip(RpShape.full).clickableNoRipple { showPass = !showPass }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).clip(RpShape.full).semantics {
+                contentDescription = if (showPass) "Hide password" else "Show password"
+            }.clickableNoRipple { showPass = !showPass }, contentAlignment = Alignment.Center) {
                 Ic(if (showPass) R.drawable.ic_visibility_off else R.drawable.ic_visibility, rp.onSurfaceVariant, 20.dp)
             }
         })
@@ -122,7 +126,9 @@ fun LoginScreen() {
             Txt("At least 8 characters", RpT.bodySm, if (pass.isNotEmpty() && !checks.passwordOk) rp.error else rp.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
             Field("Confirm password", confirm, { confirm = it }, leading = R.drawable.ic_lock, password = !showConfirm, trailing = {
-                Box(Modifier.size(48.dp).clip(RpShape.full).clickableNoRipple { showConfirm = !showConfirm }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(RpShape.full).semantics {
+                    contentDescription = if (showConfirm) "Hide confirmation" else "Show confirmation"
+                }.clickableNoRipple { showConfirm = !showConfirm }, contentAlignment = Alignment.Center) {
                     Ic(if (showConfirm) R.drawable.ic_visibility_off else R.drawable.ic_visibility, rp.onSurfaceVariant, 20.dp)
                 }
             })

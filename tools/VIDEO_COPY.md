@@ -1,4 +1,10 @@
-# RoadPulse 2.1 AVC conversion investigation
+# RoadPulse AVC upload copies
+
+## 2.3 timing correction
+
+Versions 2.1 and 2.2 stopped the upload if the output video duration differed from the original by more than 1 ms. Version 2.0 uploaded directly. For converted files, 2.3 accepts a difference up to 1% of the original duration, with a minimum tolerance of 1 ms and a maximum of 80 ms. A larger difference triggers one timing retry with all input frames and an end time derived by the muxer. The same duration check applies to the retry. The app blocks a second mismatch and keeps the original. It never sends the larger original as a conversion fallback.
+
+The check compares video track durations. It cannot establish frame-by-frame alignment or verify the source GPS clock. For an existing failed upload, install the signed update in place, then choose Retry from Upload.
 
 ## Physical evidence
 
@@ -6,7 +12,7 @@ Samsung SM-E156B (Android 16, API 36), December 13 2026. The pre-renumbering tes
 
 The phone reported about 10 GiB free. Its MediaTek decoder advertises up to 2560 x 1440, while the Android software decoder advertises up to 1920 x 1088. Despite that limit the software decoder accepted a synthetic 4K AVC stream. The hardware encoder accepted 1280 x 720 AVC at 25 fps and 3.5 Mbps. The observed failure preceded encoding. No R8 access violation was observed.
 
-## Handling
+## Original 2.1 handling
 
 Media3 now tries lower-priority decoders on initialization failure. Codec advertisements are logged and never used as an absolute veto. Encoder selection prefers hardware and permits compatible alternatives at the exact target size. A named mid-stream decoder failure or encoder failure can trigger one fresh export excluding the failed codec. No retry sends the large original. Video dimensions, orientation as displayed, video duration within 1 ms, one AVC track and original companion files are required before the upload callback. Existing small-video bypass rules remain in place. Such inputs may contain audio.
 

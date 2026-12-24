@@ -46,6 +46,7 @@ uploads/
 models/
 *.pt
 *.onnx
+!app/src/main/assets/pothole.onnx
 *.db*
 *.sqlite*
 *.mp4

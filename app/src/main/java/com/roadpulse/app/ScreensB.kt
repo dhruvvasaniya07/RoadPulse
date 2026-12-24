@@ -129,7 +129,12 @@ private fun RecCard(r: RecRow, onPlay: () -> Unit, onUpload: () -> Unit, onRetry
     Card1(Modifier.fillMaxWidth(), shape = RpShape.xl) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Txt(r.meta.title, RpT.titleMd, maxLines = 2)
-            Txt("$vname · ${if (r.meta.source == "dashcam") "Dashcam import" else "${r.meta.bumps} bumps felt"}", RpT.bodySm, rp.onSurfaceVariant)
+            val origin = when (r.meta.source) {
+                "dashcam" -> "Dashcam import"
+                "demo" -> "Admin demo"
+                else -> "${r.meta.bumps} bumps felt"
+            }
+            Txt("$vname · $origin", RpT.bodySm, rp.onSurfaceVariant)
             Txt("${Fmt.size(r.size)} · ${Fmt.minutes(r.meta.durationS.toLong())} · $when_", RpT.bodySm, rp.onSurfaceVariant)
             Box(Modifier.fillMaxWidth().height(1.dp).background(rp.outlineVariant))
             when (st.status) {
@@ -188,7 +193,7 @@ private fun copyIn(ctx: Context, uri: Uri, to: File) {
     ctx.contentResolver.openInputStream(uri)!!.use { i -> to.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
 }
 
-private fun importDashcam(ctx: Context, video: Uri, gps: Uri?, title: String): LocalTrip {
+private fun importDashcam(ctx: Context, video: Uri, gps: Uri?, title: String, demo: Boolean): LocalTrip {
     val dir = tripsDir(ctx)
     val name = "import_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val t = LocalTrip(dir, name)
@@ -202,13 +207,13 @@ private fun importDashcam(ctx: Context, video: Uri, gps: Uri?, title: String): L
         val mmr = MediaMetadataRetriever(); mmr.setDataSource(t.video.absolutePath)
         dur = ((mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000).toInt(); mmr.release()
     } catch (_: Exception) { }
-    t.writeMeta(TripMeta(0L, dur, Prefs.vehicle, Prefs.vehicleName, "dashcam", title.ifBlank { nameOf(ctx, video).substringBeforeLast('.') }, 0))
+    t.writeMeta(TripMeta(0L, dur, Prefs.vehicle, Prefs.vehicleName, if (demo) "demo" else "dashcam", title.ifBlank { nameOf(ctx, video).substringBeforeLast('.') }, 0))
     Bus.changed()
     return t
 }
 
 @Composable
-private fun ImportDialog(onDismiss: () -> Unit) {
+internal fun ImportDialog(demo: Boolean = false, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var video by remember { mutableStateOf<Uri?>(null) }
@@ -221,12 +226,13 @@ private fun ImportDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() }, containerColor = rp.surfaceHigh, shape = RpShape.dialog,
-        title = { Txt("Import dashcam video", RpT.headlineSm) },
+        title = { Txt(if (demo) "Analyse a demo clip" else "Import dashcam video", RpT.headlineSm) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Txt("Pick the video from your dashcam. If the dashcam saves GPS in a separate file (.gpx, .nmea or .csv), pick that too; if the GPS is stored inside the video, leave it empty.", RpT.bodySm, rp.onSurfaceVariant)
+                Txt(if (demo) "Choose a road video to upload to Azure. The trip and snapshots are saved without map pins. A copy appears in Uploads. Your Wi-Fi settings apply."
+                    else "Pick the video from your dashcam. If the dashcam saves GPS in a separate file (.gpx, .nmea or .csv), pick that too; if the GPS is stored inside the video, leave it empty.", RpT.bodySm, rp.onSurfaceVariant)
                 OutlinePill(if (video == null) "Choose video" else "Video: ${nameOf(ctx, video!!)}", { pickVideo.launch(arrayOf("video/*")) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_videocam)
-                OutlinePill(if (gps == null) "Choose GPS file (optional)" else "GPS: ${nameOf(ctx, gps!!)}", { pickGps.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_my_location)
+                if (!demo) OutlinePill(if (gps == null) "Choose GPS file (optional)" else "GPS: ${nameOf(ctx, gps!!)}", { pickGps.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_my_location)
                 Field("Title", title, { title = it })
                 if (err != null) Txt(err!!, RpT.bodySm, rp.error)
             }
@@ -236,12 +242,12 @@ private fun ImportDialog(onDismiss: () -> Unit) {
                 busy = true; err = null
                 scope.launch {
                     try {
-                        val t = withContext(Dispatchers.IO) { importDashcam(ctx, video!!, gps, title) }
-                        if (Prefs.autoUpload) Uploader.enqueue(ctx, t)
+                        val t = withContext(Dispatchers.IO) { importDashcam(ctx, video!!, gps, title, demo) }
+                        if (demo || Prefs.autoUpload) Uploader.enqueue(ctx, t)
                         onDismiss()
                     } catch (e: Exception) { err = "Could not import: ${e.message}"; busy = false }
                 }
-            }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Import", color = rp.secondary) }
+            }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(if (demo) "Upload and analyse" else "Import", color = rp.secondary) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel", color = rp.onSurfaceVariant) } },
     )
@@ -411,7 +417,7 @@ private fun StatTile(modifier: Modifier, label: String, value: String, delta: St
 }
 
 @Composable
-private fun TripCard(t: Api.Trip, showUser: Boolean, onClick: () -> Unit) {
+internal fun TripCard(t: Api.Trip, showUser: Boolean, onClick: () -> Unit) {
     Card1(Modifier.fillMaxWidth(), onClick = onClick) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.Top) {

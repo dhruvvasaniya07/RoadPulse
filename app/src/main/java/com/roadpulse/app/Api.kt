@@ -56,6 +56,7 @@ object Api {
 
     private fun url(path: String) = Prefs.baseUrl.trim().trimEnd('/') + path
     private fun authed(path: String) = Request.Builder().url(url(path)).header("Authorization", "Bearer ${Session.token}")
+        .header("X-RoadPulse-Notice", Session.NOTICE)
 
     private fun check(r: Response) {
         if (r.isSuccessful) return
@@ -77,7 +78,7 @@ object Api {
 
     fun login(user: String, pass: String) {
         val body = FormBody.Builder().add("username", user.trim()).add("password", pass).build()
-        quick.newCall(Request.Builder().url(url("/api/login")).post(body).build()).execute().use { r ->
+        quick.newCall(Request.Builder().url(url("/api/login")).header("X-RoadPulse-Notice", Session.NOTICE).post(body).build()).execute().use { r ->
             check(r)
             val j = JSONObject(r.body!!.string())
             Session.signIn(j.getString("token"), j.optString("username", user.trim()), j.optString("role", "user"))
@@ -87,7 +88,11 @@ object Api {
 
     /** Asks the server whether this user has accepted the CURRENT privacy notice (it changes when the notice text changes). */
     fun refreshMe() {
+        val token = Session.token
         val j = JSONObject(getJson("/api/me"))
+        if (Session.token != token) return
+        Session.role = j.getString("role")
+        Prefs.role = Session.role
         Session.setConsent(j.optBoolean("consent_ok", false), j.optString("consent_version", ""))
     }
 

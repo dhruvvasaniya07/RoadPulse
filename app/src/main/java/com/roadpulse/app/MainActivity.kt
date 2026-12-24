@@ -46,7 +46,9 @@ fun Root() {
     RoadPulseTheme(dark) {
         if (!Session.loggedIn) { SystemBars(dark); LoginScreen() }
         else if (!Session.consentOk) { SystemBars(dark); ConsentScreen() }          // nothing is recorded or uploaded before this
-        else Shell(dark, mode) { mode = it; Prefs.theme = it }
+        else key(Session.token) {
+            Shell(dark, mode) { mode = it }
+        }
     }
 }
 

@@ -129,14 +129,15 @@ private class FrameLimiter : PassthroughShaderProgram() {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private suspend fun convert(
     ctx: Context, source: File, output: File, width: Int, height: Int, durationUs: Long,
-    trace: CopyTrace, rejected: ExportException.CodecInfo?
+    trace: CopyTrace, rejected: ExportException.CodecInfo?, keepAllFrames: Boolean
 ) {
     val thread = HandlerThread("RoadPulse-export").apply { start() }
     try {
         withContext(Handler(thread.looper).asCoroutineDispatcher()) {
             val resize = Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+            val effects = if (keepAllFrames) listOf(resize) else listOf(GlEffect { _, _ -> FrameLimiter() }, resize)
             val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(source)))
-                .setRemoveAudio(true).setEffects(Effects(emptyList(), listOf(GlEffect { _, _ -> FrameLimiter() }, resize))).build()
+                .setRemoveAudio(true).setEffects(Effects(emptyList(), effects)).build()
             // Some phones underreport software AVC limits. Let Media3 actually configure
             // the next decoder when the preferred hardware codec rejects a 4K source.
             val decoder = DefaultDecoderFactory.Builder(ctx)
@@ -161,11 +162,13 @@ private suspend fun convert(
                 }
                 .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(COPY_BITRATE).build())
                 .setEnableFallback(true).setEnableFormatFallback(false).build()
+            val muxer = InAppMp4Muxer.Factory().setAttemptStreamableOutputEnabled(false)
+            // On a timing retry, let the muxer derive the end from the full sequence.
+            if (!keepAllFrames) muxer.setVideoDurationUs(durationUs)
             val transformer = Transformer.Builder(ctx).setLooper(thread.looper)
                 .setAssetLoaderFactory(loader)
                 .setMaxDelayBetweenMuxerSamplesMs(30_000L)
-                .setMuxerFactory(InAppMp4Muxer.Factory().setVideoDurationUs(durationUs)
-                    .setAttemptStreamableOutputEnabled(false))
+                .setMuxerFactory(muxer)
                 .setEncoderFactory(encoder).setVideoMimeType(MimeTypes.VIDEO_H264).build()
             val handler = Handler(thread.looper)
             val progress = ProgressHolder()
@@ -235,39 +238,48 @@ internal suspend fun uploadWithCopy(ctx: Context, trip: LocalTrip, preparing: ()
                 val (width, height) = size
                 trace.codecs(MimeTypes.VIDEO_H264, maxOf(width, height), minOf(width, height), true)
                 var rejected: ExportException.CodecInfo? = null
-                for (attempt in 0..1) {
+                var keepAllFrames = false
+                while (true) {
                     coroutineContext.ensureActive()
                     trace.stage = CopyStage.CACHE
                     val fileCreated = copy.video.createNewFile()
-                    trace.log("cacheFileCreated=$fileCreated attempt=$attempt")
+                    trace.log("cacheFileCreated=$fileCreated keepAllFrames=$keepAllFrames")
                     check(fileCreated)
                     trace.stage = CopyStage.EXPORT
                     val timeoutMs = (video.durationUs / 1000 * 5).coerceAtLeast(120_000)
                     trace.log("target=" + width + "x" + height + " timeoutMs=$timeoutMs")
                     try {
                         withTimeoutOrNull(timeoutMs) {
-                            convert(ctx, trip.video, copy.video, width, height, video.durationUs, trace, rejected)
+                            convert(ctx, trip.video, copy.video, width, height, video.durationUs, trace, rejected, keepAllFrames)
                         } ?: run {
                             trace.log("timeout")
                             throw ShrinkFailure("Video conversion timed out. Close other apps and retry.")
                         }
-                        break
                     } catch (e: ExportException) {
-                        if (!codecRetry(e.errorCode, e.codecInfo?.name, attempt)) throw e
+                        if (!codecRetry(e.errorCode, e.codecInfo?.name, if (rejected == null) 0 else 1)) throw e
                         trace.failure(e)
                         rejected = e.codecInfo
                         trace.log("retry excluding codec=" + rejected?.name)
                         trace.stage = CopyStage.CACHE
                         if (copy.video.exists()) check(copy.video.delete())
+                        continue
                     }
+                    coroutineContext.ensureActive()
+                    trace.stage = CopyStage.VERIFY
+                    val result = inspect(copy.video, trace, converted = true)
+                    if (result.width != width || result.height != height)
+                        throw ShrinkFailure("The copy has the wrong size or orientation. Nothing was uploaded.")
+                    val delta = result.durationUs - video.durationUs
+                    trace.log("durationDeltaUs=$delta keepAllFrames=$keepAllFrames")
+                    if (validTiming(video.durationUs, result.durationUs)) break
+                    if (keepAllFrames) {
+                        throw ShrinkFailure("The converted video still differs by ${kotlin.math.abs(delta) / 1000} ms. " +
+                            "The original is safe. Try importing a 720p copy with the same timing.")
+                    }
+                    trace.log("retry preserving every frame")
+                    keepAllFrames = true
+                    check(copy.video.delete())
                 }
-                coroutineContext.ensureActive()
-                trace.stage = CopyStage.VERIFY
-                val result = inspect(copy.video, trace, converted = true)
-                if (result.width != width || result.height != height)
-                    throw ShrinkFailure("The copy has the wrong size or orientation. Nothing was uploaded.")
-                if (!validTiming(video.durationUs, result.durationUs))
-                    throw ShrinkFailure("The copy would lose GPS or sensor synchronization. Nothing was uploaded.")
                 trace.stage = CopyStage.ATTACH
                 for (source in companions) {
                     coroutineContext.ensureActive()

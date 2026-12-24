@@ -45,7 +45,7 @@ private sealed interface DetailLoad {
 }
 
 @Composable
-private fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
+internal fun Snapshot(tripId: Int, n: Int, modifier: Modifier) {
     var bmp by remember(tripId, n) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(tripId, n) {
         bmp = withContext(Dispatchers.IO) {
@@ -109,7 +109,7 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                         Banner("The phone felt ${t.imuBumps} bumps; ${t.imuMatched} match a pothole the camera found.", rp.secondaryContainer, rp.onSecondaryContainer, R.drawable.ic_sensors)
                     }
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             PillButton("Show on map", {
                                 onMap(MapRequest(t.title, pins.map { MapPt(it.lat!!, it.lon!!, if (it.imuConfirmed) 1 else 0, "Pothole ${it.n}", "Confidence ${(it.confidence * 100).toInt()}%") }))
                             }, icon = R.drawable.ic_map, enabled = pins.isNotEmpty(), height = 40.dp)
@@ -140,11 +140,22 @@ fun TripDetailScreen(id: Int, serverOk: Boolean?, onBell: () -> Unit, onBack: ()
                 if (confirm) AlertDialog(
                     onDismissRequest = { if (!busy) confirm = false }, containerColor = rp.surfaceHigh, shape = RpShape.dialog,
                     title = { Txt("Delete this trip?", RpT.headlineSm) },
-                    text = { Txt("The trip and its potholes are removed from the server and the community map. This cannot be undone.", RpT.bodyMd, rp.onSurfaceVariant) },
+                    text = {
+                        val what = "the trip, archived video, detections and snapshots"
+                        Txt("${t.username} · ${t.title}\nRemove $what from Azure and update the map? This cannot be undone.", RpT.bodyMd, rp.onSurfaceVariant)
+                    },
                     confirmButton = { TextButton(enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
-                            try { withContext(Dispatchers.IO) { Api.deleteTrip(id) }; Bus.changed(); onBack() }
+
+                            try {
+                                withContext(Dispatchers.IO) { Api.deleteTrip(id) }
+                                Bus.changed()
+                                busy = false
+                                confirm = false
+                                err = null
+                                onBack()
+                            }
                             catch (e: Exception) { err = friendlyError(e); busy = false; confirm = false }
                         }
                     }) { Text("Delete", color = rp.error) } },
