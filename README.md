@@ -6,18 +6,18 @@ RoadPulse is an engineering prototype that helps drivers record road conditions,
 
 ## Download the Android app
 
-| Current testing release | RoadPulse v2.3 — Driver edition, build 10 |
+| Current testing release | RoadPulse v2.3 — Driver edition, build 11 |
 | --- | --- |
 | Android | 8.0 or newer |
 | APK | Signed driver build (14.1 MB) |
 | Status | Pre-release for testing |
 
-**[Download RoadPulse v2.3 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3.0/RoadPulse_v2.3_user_build10.apk)** · [Release notes](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3.0) · [Checksum file](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3.0/RoadPulse_v2.3_user_build10.apk.sha256)
+**[Download RoadPulse v2.3 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build11/RoadPulse_v2.3_user_build11.apk)** · [Release notes](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3-build11) · [Checksum file](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build11/RoadPulse_v2.3_user_build11.apk.sha256)
 
 SHA-256 (APK, as listed by GitHub):
 
 ```text
-182ed4a20c55dffd0f5a143bed47421030e33ae120d082b631193dfd3448e84f
+0f8802ff7d7df7f414e90652fa990eaac8906d189541c033621eb8f99afa8eba
 ```
 
 ### Installation and testing
@@ -27,7 +27,7 @@ SHA-256 (APK, as listed by GitHub):
 3. An earlier compatible driver build can be upgraded in place. Back up important recordings before changing builds; uninstalling can remove local app data.
 4. Review the privacy notice and automatic-upload preference before recording or uploading anything. Use synthetic or non-sensitive test footage.
 
-Build 10 passed clean installation and upgrade from driver build 8 on an Android 17 emulator. Physical-device playback verification remains pending. This is not a completed production release.
+Build 11 passed clean installation and upgrade from build 10 on an API 36 emulator. The build 8 upgrade launched on a Samsung API 37 phone. Physical-device playback verification remains pending.
 
 ## What RoadPulse does
 
@@ -65,11 +65,11 @@ The Android client uses Kotlin, Jetpack Compose, CameraX and WorkManager. The ch
 
 | Source | Purpose |
 | --- | --- |
-| [Driver build 10 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Source distribution corresponding to the current driver APK. |
-| [v2.3.0 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3.0) | Original tagged release; automatic GitHub ZIP/TAR downloads correspond to this tag, not necessarily build 10. |
-| [`master`](https://github.com/dhruvvasaniya07/RoadPulse/tree/master) | Earlier V2.1/V5 project source and historical backend/deployment documentation. |
+| [Driver build 11 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
+| [v2.3.0 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3.0) | Historical source from build 8. For build 11 use the [build 11 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3-build11). |
+| [`master`](https://github.com/dhruvvasaniya07/RoadPulse/tree/master) | Latest published driver source and documentation. |
 
-The build 10 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
+The build 11 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
 
 For earlier source and deployment work, consult the branch-specific documents:
 
@@ -86,7 +86,8 @@ These documents describe the versions in their respective source tree and may no
 
 | Release | Highlights |
 | --- | --- |
-| [v2.3.0 — build 10](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3.0) | Current driver testing build; consent-based access to saved processed footage. |
+| [v2.3 build 11](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3-build11) | Signed driver update with hosted video analysis. |
+| [v2.3.0 — build 10](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3.0) | Consent-based access to saved processed footage. |
 | [v2.2.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.2.0) | Native admin panel, trip and account views, detection snapshots and live processing previews. |
 | [v2.1.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.1.0) | Dashcam recording, local playback, registration and sign-in separation, 720p H.264 upload conversion. |
 | [v2.0](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.0) | Earlier Android release with consent and account-data controls. |
