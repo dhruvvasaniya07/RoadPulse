@@ -13,7 +13,7 @@ The driver distribution excludes admin tools. Its server folder is historical re
 
 Both editions upgraded in place from build 17 on a Samsung phone. Map modes were checked on the phone. The clean-install emulator checks were inconclusive. Real-road alert accuracy and travel times remain unverified.
 
-The following identifies the locally tested artifact. This source update does not publish a new APK.
+The following identifies the locally tested artifact. [Download the APK and checksum](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3-build18).
 
 | Field | Value |
 | --- | --- |

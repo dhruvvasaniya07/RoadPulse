@@ -1,37 +1,29 @@
 # RoadPulse
 
-## Current source · v2.3 build 18
+## RoadPulse v2.3 Build 18
 
-[Build 18 changes and verification](BUILD_18.md) cover navigation, map appearance, impact reviews and testing. The downloadable build 11 below predates these changes.
+**[Download RoadPulse v2.3 Build 18 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build18/RoadPulse_v2.3_user_build18.apk)** · [Release notes and checksum](https://github.com/dhruvvasaniya07/RoadPulse/releases/latest)
+
+[Build 18 changes and verification](BUILD_18.md) cover navigation, map appearance, impact reviews and testing.
 
 **Road health monitoring and pothole detection for Android**
 
 RoadPulse is an engineering prototype that helps drivers record road conditions, analyse possible defects using computer vision and view community reports on a map. Detection locations are estimates, not surveyed measurements or navigation safety guarantees.
 
-## Published APK · build 11
+## Installation and testing
 
-| Published testing APK | RoadPulse v2.3 — Driver edition, build 11 |
-| --- | --- |
-| Android | 8.0 or newer |
-| APK | Signed driver build (14.1 MB) |
-| Status | Pre-release for testing |
-
-**[Download RoadPulse v2.3 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build11/RoadPulse_v2.3_user_build11.apk)** · [Release notes](https://github.com/dhruvvasaniya07/RoadPulse/releases/tag/v2.3-build11) · [Checksum file](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build11/RoadPulse_v2.3_user_build11.apk.sha256)
-
-SHA-256 (APK, as listed by GitHub):
+Android 8.0 or newer. Signed driver APK (14.1 MiB). SHA-256:
 
 ```text
-0f8802ff7d7df7f414e90652fa990eaac8906d189541c033621eb8f99afa8eba
+4ba3eb7b38f219c65fe2763d3a1355e7f5608182dcd1f0f691817555250546e7
 ```
 
-### Installation and testing
+1. Download the APK above and verify the checksum.
+2. Open the APK and follow Android's installation prompts.
+3. Keep your existing installation for an in-place upgrade. Back up important recordings before updating.
+4. Review privacy and automatic upload settings before recording.
 
-1. Download the APK from the release above and check its SHA-256 against the published checksum.
-2. Install on an Android 8.0+ device. A previous installation is not required. Android may ask for permission to install from the downloading app.
-3. An earlier compatible driver build can be upgraded in place. Back up important recordings before changing builds; uninstalling can remove local app data.
-4. Review the privacy notice and automatic-upload preference before recording or uploading anything. Use synthetic or non-sensitive test footage.
-
-Build 11 passed clean installation and upgrade from build 10 on an API 36 emulator. The build 8 upgrade launched on a Samsung API 37 phone. Physical-device playback verification remains pending.
+Build 18 passed in-place upgrades and map appearance checks on a Samsung phone. Clean-install checks were inconclusive. Real-road alert accuracy remains unverified.
 
 ## What RoadPulse does
 
