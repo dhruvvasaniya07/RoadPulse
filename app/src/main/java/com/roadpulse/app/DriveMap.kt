@@ -37,7 +37,10 @@ import org.osmdroid.views.overlay.*
 import java.util.concurrent.TimeUnit
 import kotlin.math.*
 
-internal data class Guide(val line: RouteLine, val turns: List<Pair<Double,String>>, val minutes: Int)
+internal data class Guide(val line: RouteLine, val turns: List<Pair<Double,String>>, val seconds: Double, val adjusted:Boolean=false) {
+    init { require(seconds.isFinite() && seconds>0) }
+    val minutes get()=ceil(seconds/60).toInt()
+}
 private val routingClient = OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
     .callTimeout(18,TimeUnit.SECONDS).build()
 private val throttle = kotlinx.coroutines.sync.Mutex()
@@ -84,7 +87,7 @@ private suspend fun alternatives(start: NavPoint, end: NavPoint): List<Guide> = 
             }
             val line = RouteLine(path)
             require(line.lengths.last() > 0)
-            Guide(line, turns.map { line.lengths[it.first] to it.second }, ceil(r.getDouble("duration")/60).toInt())
+            Guide(line, turns.map { line.lengths[it.first] to it.second }, r.getDouble("duration"))
             }
         }
     } finally { throttle.unlock() }
@@ -173,6 +176,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val gate=remember { RerouteGate() }
     var choices by remember { mutableStateOf<List<Pair<Guide,RouteScore>>>(emptyList()) }
+    var compared by remember { mutableStateOf(false) }
     var preferFewer by remember { mutableStateOf(false) }
     var automatic by remember { mutableStateOf(true) }
     var origin by remember { mutableStateOf<NavPoint?>(null) }
@@ -224,6 +228,25 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     val off = outside && (moving || joined)
     val waiting = outside && !off
     LaunchedEffect(pos) { if(pos!=null && !outside) joined=true }
+    val pace = remember(g,preview) { RoutePace() }
+    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(g) {
+        while(g!=null) { clock=System.currentTimeMillis(); delay(5000) }
+    }
+    var factor by remember(g,preview) { mutableStateOf(1.0) }
+    LaunchedEffect(fix,pos,g,preview) {
+        val f=fix
+        if(g!=null && pos!=null && !outside && f!=null && f.hasSpeed() && f.accuracy<=20f) {
+            factor=pace.sample(f.elapsedRealtimeNanos/1000000L,f.speed.toDouble(),g.line.lengths.last()/g.seconds)
+        } else if(outside || f==null) { pace.clear(); factor=1.0 }
+    }
+    val eta = when {
+        g==null -> null
+        preview -> g.seconds
+        pos==null || outside || loading -> null
+        else -> secondsLeft(g.seconds,g.line.lengths.last(),remaining,factor)
+    }
+    val arrival=eta?.let { android.text.format.DateFormat.getTimeFormat(map.context).format(java.util.Date(clock+(it*1000).toLong())) }
     val warning = pos?.let { ahead(it,hazards.orEmpty(),fix?.speed?.toDouble() ?: 0.0) }
     var voice by remember { mutableStateOf(false) }
     val alertAt = if (warning != null && remaining > 20)
@@ -256,7 +279,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     }
     fun reset() {
         request?.cancel()
-        gate.reset(); choices=emptyList(); origin=null; joined=false; preferFewer=false
+        gate.reset(); choices=emptyList(); origin=null; joined=false; compared=false; preferFewer=false
         guide=null; pin=null; progress=null; preview=false; query=""; places=emptyList()
         message=""; loading=false; searching=false; follow=true; centered=false
         focus.clearFocus()
@@ -300,9 +323,14 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                 if(compare && g!=null && reports!=null) {
                     val options=rank(listOf(g)+alternatives(start,target),reports)
                     val best=options[bestChoice(options.map { it.second })]
+                    val fastest=options.minBy { it.first.seconds }
                     choices=options
-                    if(best.second.reports>=options.first().second.reports)
-                        message="No route with fewer mapped reports found."
+                    compared=true
+                    preferFewer=false
+                    guide=fastest.first
+                    fit(fastest.first)
+                    if(best.second.reports>=fastest.second.reports)
+                        message="Fastest also has the fewest mapped reports."
                     return@launch
                 }
                 val options=if(primary) {
@@ -311,12 +339,12 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                     catch(_:Exception){ message="Using OSRM fallback"; alternatives(start,target) }
                 } else alternatives(start,target)
                 var result=options.first()
-                if(rerouting && preferFewer && reports!=null) {
+                if(rerouting && compared && reports!=null) {
                     val extra=if(primary && options.size==1) try { alternatives(start,target) }
                         catch(e:CancellationException){ throw e }
                         catch(_:Exception){ message="Using available route"; emptyList() } else emptyList()
                     val ranked=rank(options+extra,reports)
-                    result=ranked[bestChoice(ranked.map { it.second })].first
+                    result=if(preferFewer) ranked[bestChoice(ranked.map { it.second })].first else ranked.minBy { it.first.seconds }.first
                 }
                 origin=start; preview=!rerouting; choices=emptyList(); joined=false
                 if(!rerouting) fit(result)
@@ -341,7 +369,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     if(info) AlertDialog(onDismissRequest={info=false},title={Text("RoadPulse map")},text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Orange dots are reports. Red dots have independent confirmation. A shaded area shows uncertain position.")
-            Text("Search and directions use Azure and Geoapify. OSRM fallback logs route endpoints. Voice warnings work while this map is open.")
+            Text("Search and directions use Azure and Geoapify. OSRM fallback logs route endpoints. Traffic estimates are approximate, not live. Speed adjustments stay on this phone. Comparing selects the quickest estimate. Voice warnings work while this map is open.")
             Text("Use while parked. Locations and reports may be inaccurate.")
         }
     },confirmButton={TextButton(onClick={info=false}){Text("Got it")}})
@@ -427,7 +455,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                 if(preview && g!=null) {
                     if(choices.isNotEmpty()) {
                         val best=choices[bestChoice(choices.map { it.second })]
-                        val first=choices.first()
+                        val first=choices.minBy { it.first.seconds }
                         if(best.second.reports<first.second.reports) {
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 listOf(first,best).forEachIndexed { n,choice ->
@@ -436,16 +464,16 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                                         guide=choice.first; preferFewer=n==1; fit(choice.first)
                                     },color=if(selected) accentSoft else card,shape=RoundedCornerShape(16.dp)) {
                                         Column(Modifier.padding(10.dp)) {
-                                            Text(if(n==0) "Standard" else "Fewer reports",color=if(selected) blue else ink,style=MaterialTheme.typography.titleSmall)
+                                            Text(if(n==0) "Fastest" else "Fewer reports",color=if(selected) blue else ink,style=MaterialTheme.typography.titleSmall)
                                             Text("${choice.second.minutes} min · ${choice.second.reports} reports",color=muted,style=MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
                             }
                         }
-                    } else if(reports!=null && (hazards?.size ?: 0)>0) {
+                    } else if(reports!=null) {
                         TextButton(onClick={directions(true)},enabled=!loading,colors=ButtonDefaults.textButtonColors(contentColor=blue)) {
-                            Text("Find fewer potholes · compare with OSRM")
+                            Text("Compare time and pothole reports")
                         }
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -453,19 +481,21 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                         Text("Auto reroute",color=ink,style=MaterialTheme.typography.bodyMedium)
                         Switch(checked=automatic,onCheckedChange={automatic=it})
                     }
-                    Text("OSRM logs route endpoints. Reports can be incomplete.",color=muted,style=MaterialTheme.typography.labelSmall)
+                    Text("OSRM logs endpoints. Fewer reports may reflect missing data.",color=muted,style=MaterialTheme.typography.labelSmall)
                 }
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(when {
-                            preview && g!=null -> "${g.minutes} min  ·  "+distance(g.line.lengths.last())
-                            driving -> if(waiting) "Waiting to join" else if(off) "Off route" else if(pos==null) "Locating…" else distance(remaining)+" left"
+                            preview && g!=null -> durationLabel(g.seconds)+" · "+distance(g.line.lengths.last())
+                            driving -> if(waiting) "Waiting to join" else if(off) "Off route" else if(pos==null) "Locating…" else if(eta!=null) durationLabel(eta)+" · "+distance(remaining) else "Updating…"
                             dest!=null -> query.ifBlank { "Dropped pin" }.substringBefore(",")
                             else -> "Road conditions"
                         },color=if(preview) (if(dark) Color(0xff6ae4bd) else Color(0xff006553)) else ink,style=MaterialTheme.typography.titleLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text(when {
                             loading -> "Finding route…"
                             fix==null -> "Waiting for precise GPS"
+                            eta!=null && g!=null -> "Arrive $arrival · "+(if(g.adjusted) "Typical traffic" else "Base estimate")+
+                                (if(error!=null) "\nReports unavailable" else "\n${hazards?.size ?: "…"} reports along route")
                             error!=null -> "Pothole reports unavailable"
                             g!=null -> "${hazards?.size ?: "…"} reports along route"
                             dest==null -> "Tap map to drop a pin"

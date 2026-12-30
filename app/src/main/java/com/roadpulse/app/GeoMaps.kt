@@ -47,7 +47,7 @@ internal suspend fun findPlaces(q:String) = withContext(Dispatchers.IO) {
 }
 internal suspend fun primaryRoute(a:NavPoint,b:NavPoint) = withContext(Dispatchers.IO) {
     val data=JSONObject(String(Api.mapData("route","a" to a.lat.toString(),"b" to a.lon.toString(),
-        "c" to b.lat.toString(),"d" to b.lon.toString())))
+        "c" to b.lat.toString(),"d" to b.lon.toString(),"traffic" to "approximated")))
     val path=data.getJSONArray("path")
     val line=RouteLine(List(path.length()) { i ->
         val pair=path.getJSONArray(i)
@@ -58,5 +58,5 @@ internal suspend fun primaryRoute(a:NavPoint,b:NavPoint) = withContext(Dispatche
     Guide(line,List(turns.length()) { i ->
         val step=turns.getJSONArray(i)
         line.lengths[step.getInt(0)] to step.getString(1)
-    } + (line.lengths.last() to "Destination"), kotlin.math.ceil(data.getDouble("seconds")/60).toInt())
+    } + (line.lengths.last() to "Destination"), data.getDouble("seconds"),data.optString("traffic")=="approximated")
 }
