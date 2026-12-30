@@ -431,7 +431,7 @@ internal fun TripCard(t: Api.Trip, showUser: Boolean, onClick: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tag("Analysed", rp.successContainer, rp.onSuccessContainer, R.drawable.ic_verified)
                 Tag("${t.potholes} potholes", rp.warningContainer, rp.onWarningContainer, R.drawable.ic_warning)
-                if (t.imuMatched > 0) Tag("${t.imuMatched} bump-confirmed", rp.secondaryContainer, rp.onSecondaryContainer)
+                if (t.imuMatched > 0) Tag("${t.imuMatched} nearby bumps", rp.secondaryContainer, rp.onSecondaryContainer)
             }
             Txt("%.1f km · %s".format(t.km, Fmt.dateShort((t.createdAt * 1000).toLong())), RpT.bodySm, rp.onSurfaceVariant)
         }

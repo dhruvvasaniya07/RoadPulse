@@ -37,8 +37,9 @@ object Api {
                     val vehicle: String, val imuBumps: Int, val imuMatched: Int, val source: String, val username: String)
     data class Pothole(val n: Int, val lat: Double?, val lon: Double?, val videoTime: String, val localTime: String,
                        val confidence: Double, val source: String, val imuConfirmed: Boolean, val severity: Double?, val gpsQuality: String,
-                       val locClass: String = "", val locRadiusM: Double? = null)
-    data class TripDetail(val trip: Trip, val potholes: List<Pothole>)
+                       val locClass: String = "", val locRadiusM: Double? = null, val sizeBand: String = "")
+    data class Impact(val time: String, val peak: Double, val speed: Double, val lat: Double?, val lon: Double?, val hint: String = "")
+    data class TripDetail(val trip: Trip, val potholes: List<Pothole>, val impacts: List<Impact> = emptyList(), val analysis: String = "")
     data class CommunityPoint(val lat: Double, val lon: Double, val confidence: Double, val reports: Int, val imu: Boolean, val severity: Double,
                            val confirmed: Boolean = false, val users: Int = 1, val radiusM: Double = 0.0, val locClass: String = "")
     data class Stats(val myTrips: Int, val myKm: Double, val myPotholes: Int, val kmWeek: Double, val potholesWeek: Int,
@@ -178,9 +179,15 @@ object Api {
             val p = arr.getJSONObject(i)
             Pothole(p.getInt("n"), p.dbl("lat"), p.dbl("lon"), p.optString("video_time"), p.optString("local_time"),
                 p.optDouble("confidence"), p.optString("source"), p.optInt("imu_confirmed") == 1, p.dbl("severity"), p.optString("gps_quality"),
-                p.optString("loc_class"), p.dbl("loc_radius_m"))
+                p.optString("loc_class"), p.dbl("loc_radius_m"), p.optString("size_band"))
         }
-        return TripDetail(trip(o), ps)
+        val impacts = o.optJSONArray("impact_reviews")?.let { list ->
+            List(list.length()) { i ->
+                val b = list.getJSONObject(i)
+                Impact(b.getString("time"), b.getDouble("peak"), b.getDouble("speed"), b.dbl("lat"), b.dbl("lon"), b.optString("hint"))
+            }
+        }.orEmpty()
+        return TripDetail(trip(o), ps, impacts = impacts, analysis = o.optString("analysis"))
     }
 
     fun snapshot(tripId: Int, n: Int): ByteArray? = try {
@@ -191,6 +198,21 @@ object Api {
         quick.newCall(authed("/api/trips/$id").delete().build()).execute().use { check(it) }
     }
 
+    fun mapsAvailable() = JSONObject(getJson("/api/maps/status")).optBoolean("available")
+    fun mapStats(): String {
+        val o = JSONObject(getJson("/api/admin/maps"))
+        val state = when { !o.optBoolean("configured") -> "unconfigured"; o.optBoolean("paused") -> "paused"; else -> "enabled" }
+        return "Geoapify $state · since restart · ${o.optInt("tile")} tiles · ${o.optInt("search")} searches · ${o.optInt("route")} routes · ${o.optInt("failures")} failures"
+    }
+    fun mapData(kind: String, vararg values: Pair<String,String>): ByteArray {
+        require(kind in setOf("tile","search","route"))
+        val form = FormBody.Builder().apply { values.forEach { add(it.first,it.second) } }.build()
+        val req = authed("/api/maps/"+kind).post(form).build()
+        quick.newCall(req).execute().use { r ->
+            check(r)
+            return r.body!!.bytes()
+        }
+    }
     fun community(): List<CommunityPoint> {
         val arr = JSONArray(getJson("/api/community"))
         return List(arr.length()) { val o = arr.getJSONObject(it)

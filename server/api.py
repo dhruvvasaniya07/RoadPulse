@@ -111,6 +111,45 @@ _model_lock = threading.Lock()
 _work_lock = threading.Lock()          # one video is analysed at a time (keeps a small server responsive)
 
 
+NIGHT_HASH = "abfb2f7d273cd9a095d32ae0c740d230c35bb4cb3c6b1d0ccf510c89e420a03c"
+_night_model = None
+
+
+class AdaptiveDetector:
+    """One brightness history per pass. Only load the verified model in dim scenes."""
+    def __init__(self, conf=None):
+        self.day = get_detect_fn(conf)
+        self.conf = CONF if conf is None else conf
+        self.night = None
+        self.level = None
+        self.dim = False
+        self.night_frames = 0
+        self.fallback = False
+
+    def __call__(self, frame):
+        import cv2
+        global _night_model
+        sample = cv2.resize(frame, (32, 24), interpolation=cv2.INTER_AREA)
+        light = float(cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)[8:21].mean())
+        self.level = light if self.level is None else 0.9 * self.level + 0.1 * light
+        self.dim = self.level < (85 if self.dim else 58)
+        if self.dim and not self.fallback:
+            try:
+                if self.night is None:
+                    if _night_model is None:
+                        path = Path(WEIGHTS).with_name("night_best.pt")
+                        if hashlib.sha256(path.read_bytes()).hexdigest() != NIGHT_HASH:
+                            raise ValueError("Unexpected night model")
+                        _night_model = rp.load_model(str(path))
+                    self.night = rp.make_detect_fn(_night_model, conf=self.conf)
+                boxes = self.night(frame)
+                self.night_frames += 1
+                return boxes
+            except Exception:
+                self.fallback = True
+        return self.day(frame)
+
+
 def get_detect_fn(conf: float | None = None):
     """Loaded once, on first use. Tests replace this function with a fake."""
     global _model
@@ -200,8 +239,9 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
                         track, ocr_start, rep = ocr_recovery.track_from_video(video_path, tz_hours=TZ_HOURS)
                         start_epoch = start_epoch or ocr_start
                         track.source = f"OCR of printed stamp ({rep.get('parsed')}/{rep.get('samples')} frames read)"
-                    except ValueError as ocr_err:
-                        raise ValueError(f"No GPS found. Metadata: {meta_err}. Printed text: {ocr_err}")
+                    except ValueError:
+                        # A missing or unreadable stamp should still allow video analysis.
+                        track = None
             info = rp.video_info(video_path)
             clock = _choose_clock(track, info, start_epoch) if track is not None else rp.make_clock(None, info)
             out = db.TRIPS_DIR / f"u{user['id']}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{job_id[:4]}"
@@ -212,23 +252,35 @@ def _run_job(job_id, user, video_path: Path, gps_path: Path | None, imu_path: Pa
                     last["p"] = p
                     db.job_update(job_id, progress=p, found=found)
 
-            detect = get_detect_fn()
+            detector = AdaptiveDetector()
+            detect = detector
             if user["role"] == "admin":
                 detect = _preview_detector(detect, job_id, user["id"], info["fps"])
             res = rp.process_video(video_path, detect, out, track, clock, stride=2, cooldown=1.5,
                                    min_hits=2, annotate=False, tz_hours=TZ_HOURS, progress_cb=cb,
                                    snap_filter=_snap_filter())
+            reviews = []
             imu_stats = {}
             if imu_path is not None and start_epoch:
                 bumps = imu.to_video_time(imu.parse_bumps(imu_path.read_bytes()), start_epoch, res["info"]["duration"])
                 matched, unmatched = imu.match(res["events"], bumps)
-                extra = imu.rescan_around(video_path, get_detect_fn(imu.RESCAN_CONF), unmatched, out, track, clock,
+                extra = imu.rescan_around(video_path, AdaptiveDetector(imu.RESCAN_CONF), unmatched, out, track, clock,
                                           TZ_HOURS, len(res["events"]) + 1, _snap_filter())
+                reviews = imu.impact_reviews(unmatched, track, clock)
                 res["events"].extend(extra)
                 if extra:
                     res["files"] = rp.write_outputs(res["events"], out, track, clock, res["info"])
                 imu_stats = dict(bumps=len(bumps), matched=matched + len(extra))
-            settings = dict(conf=CONF, stride=2, weights=WEIGHTS, via="android", blur=BLUR)
+            frames = res["frames_analysed"]
+            seconds = res["seconds"]
+            analysis = f"Day {frames - detector.night_frames} · Night {detector.night_frames} frames"
+            if detector.fallback:
+                analysis += " · Night unavailable, using day model"
+            if seconds > 0:
+                analysis += f" · {frames / seconds:.1f} analyzed FPS · {seconds:.1f} s first pass"
+            sizes = {str(e["id"]): imu.size_band(e["adjusted_area"])
+                     for e in res["events"] if "adjusted_area" in e}
+            settings = dict(analysis=analysis, sizes=sizes, conf=CONF, stride=2, weights=WEIGHTS, via="android", blur=BLUR, impact_reviews=reviews)
             trip_id = db.save_trip(user["id"], title or video_path.stem, video_path.name, res, track.source if track is not None else "No GPS position", settings,
                                    status="approved", vehicle=vehicle, client_id=client_id, imu=imu_stats,
                                    source=source)
@@ -415,10 +467,11 @@ def trip_detail(trip_id: int, user=Depends(current_user)):
         raise HTTPException(404, "Trip not found.")
     ps = [dict(n=p["n"], lat=p["lat"], lon=p["lon"], video_time=p["video_time"], local_time=p["local_time"],
                confidence=p["confidence"], source=p.get("source") or "vision", imu_confirmed=int(p.get("imu_confirmed") or 0),
+               size_band=t["settings"].get("sizes", {}).get(str(p["n"]), imu.size_band(p.get("area_pct"))),
                severity=p.get("severity"), gps_quality=p["gps_quality"], status=p["status"],
                loc_class=p.get("loc_class"), loc_radius_m=p.get("loc_radius_m"))
           for p in db.trip_potholes(trip_id)]
-    return {**_trip_json(t, True), "potholes_list": ps}
+    return {**_trip_json(t, True), "analysis": t["settings"].get("analysis", ""), "impact_reviews": t["settings"].get("impact_reviews", []), "potholes_list": ps}
 
 
 @app.get("/api/trips/{trip_id}/snapshots/{n}")

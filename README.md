@@ -1,12 +1,16 @@
 # RoadPulse
 
+## Current source · v2.3 build 18
+
+[Build 18 changes and verification](BUILD_18.md) cover navigation, map appearance, impact reviews and testing. The downloadable build 11 below predates these changes.
+
 **Road health monitoring and pothole detection for Android**
 
 RoadPulse is an engineering prototype that helps drivers record road conditions, analyse possible defects using computer vision and view community reports on a map. Detection locations are estimates, not surveyed measurements or navigation safety guarantees.
 
-## Download the Android app
+## Published APK · build 11
 
-| Current testing release | RoadPulse v2.3 — Driver edition, build 11 |
+| Published testing APK | RoadPulse v2.3 — Driver edition, build 11 |
 | --- | --- |
 | Android | 8.0 or newer |
 | APK | Signed driver build (14.1 MB) |
@@ -65,11 +69,11 @@ The Android client uses Kotlin, Jetpack Compose, CameraX and WorkManager. The ch
 
 | Source | Purpose |
 | --- | --- |
-| [Driver build 11 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
+| [Driver build 18 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
 | [v2.3.0 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3.0) | Historical source from build 8. For build 11 use the [build 11 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3-build11). |
 | [`master`](https://github.com/dhruvvasaniya07/RoadPulse/tree/master) | Latest published driver source and documentation. |
 
-The build 11 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
+The build 18 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
 
 For earlier source and deployment work, consult the branch-specific documents:
 

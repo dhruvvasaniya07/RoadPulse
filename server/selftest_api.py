@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 from fastapi.testclient import TestClient
 
-import api, db
+import api, db, ocr_overlay
 import roadpulse_core as rp
 
 W, H, FPS, SECS = 640, 360, 30, 20
@@ -60,7 +60,7 @@ bumps = ("time_ms,peak,sigma,speed_kmh\n"
          f"{T0_MS + 5500},4.1,5.2,30\n"          # confirms pothole 1
          f"{T0_MS + 12400},3.9,4.8,31\n"         # confirms pothole 2
          f"{T0_MS + 17400},5.0,6.1,29\n"         # nothing detected normally: the re-look must find the faint one
-         f"{T0_MS + 2000},3.0,3.1,30\n")         # weak bump, nothing there: ignored
+         f"{T0_MS + 2000},3.0,5.1,30\n")         # strong bump without visible damage
 
 db.init_db()
 db.create_user("boss", "longpassword", "admin")
@@ -113,6 +113,11 @@ assert trips[0]["imu_bumps"] == 4 and trips[0]["imu_matched"] == 3, trips
 tid = trips[0]["id"]
 d = c.get(f"/api/trips/{tid}", headers=A).json()
 pl = d["potholes_list"]
+assert len(d["impact_reviews"]) == 1 and d["impact_reviews"][0]["peak"] == 3.0, d
+assert all(p["size_band"] in ("Minor", "Medium", "Major", "Hazardous (review)") for p in pl)
+assert c.get(f"/api/trips/{tid}", headers=B).json()["impact_reviews"] == d["impact_reviews"]
+assert c.get(f"/api/trips/{tid}", headers=R).status_code == 404
+assert c.get(f"/api/trips/{tid}").status_code == 401
 assert [p["source"] for p in pl] == ["vision", "vision", "imu+vision"] and all(p["imu_confirmed"] for p in pl), pl
 assert all(p["status"] == "approved" for p in pl)                                          # no approval step
 assert abs(pl[0]["lat"] - 19.0011) < 0.0003 and abs(pl[0]["lon"] - 72.8011) < 0.0003, pl[0]   # position at ~5.5 s
@@ -220,9 +225,13 @@ ot = [x for x in c.get("/api/trips", headers=R).json() if x["title"] == "Dashcam
 od = c.get(f"/api/trips/{ot['id']}", headers=R).json()
 print("OCR trip:", od.get("gps_source") or od.get("source"), [(p["lat"], p["lon"], p["loc_class"], p["loc_radius_m"]) for p in od["potholes_list"]])
 for p in od["potholes_list"]:
+    if not ocr_overlay.available():
+        assert p["lat"] is None and p["lon"] is None, p
+        continue
     exp_lat = LAT0 + (LAT1 - LAT0) * p["video_time"] / SECS if "video_time" in p and isinstance(p["video_time"], (int, float)) else None
     assert 19.0 <= p["lat"] <= 19.0041 and 72.8 <= p["lon"] <= 72.8041, p
-assert "OCR" in db._one("SELECT gps_source FROM trips WHERE id=?", (ot["id"],))["gps_source"]
+gps_source = db._one("SELECT gps_source FROM trips WHERE id=?", (ot["id"],))["gps_source"]
+assert ("OCR" in gps_source) if ocr_overlay.available() else gps_source == "No GPS position"
 
 # --- "delete my data": the account, trips and detections vanish; the community map loses them at once
 before = len(c.get("/api/community", headers=A).json())

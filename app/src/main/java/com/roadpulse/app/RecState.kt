@@ -17,6 +17,9 @@ object RecState {
     var fixes by mutableIntStateOf(0)
     var accuracyM by mutableFloatStateOf(-1f)          // -1 = no fix yet
     var speedKmh by mutableFloatStateOf(0f)
+    var wetRoad by mutableStateOf(false)
+    var batteryStart by mutableIntStateOf(-1)
+    var batteryNow by mutableIntStateOf(-1)
     var bumps by mutableIntStateOf(0)
     var part by mutableIntStateOf(0)
     var calibrationPct by mutableIntStateOf(0)
@@ -31,6 +34,9 @@ object RecState {
     @Volatile var speedMs: Float = 0f
 
     fun reset(v: VehicleType) {
+        wetRoad = false
+        batteryStart = -1
+        batteryNow = -1
         elapsedSec = 0; fixes = 0; accuracyM = -1f; speedKmh = 0f; bumps = 0; part = 0
         calibrationPct = 0; calibrated = false; vehicle = v; error = null; drActive = false
         lat = Double.NaN; lon = Double.NaN; speedMs = 0f

@@ -429,6 +429,12 @@ private fun ActiveTrip() {
             Txt(Fmt.duration(RecState.elapsedSec), RpT.timer)
             Txt("%d km/h".format(RecState.speedKmh.toInt()), RpT.monoSm, rp.onSurfaceVariant)
         }
+        if (RecState.batteryStart >= 0 && RecState.batteryNow >= 0) {
+            Txt("Battery ${RecState.batteryStart}% → ${RecState.batteryNow}% since start", RpT.bodySm)
+        }
+        SwitchRow("Wet road", "Check earlier video around sharp bumps for hidden damage", RecState.wetRoad) {
+            RecState.wetRoad = it
+        }
         val acc = RecState.accuracyM
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Tile(Modifier.weight(1f), R.drawable.ic_directions_car, "Vehicle", vlabel, if (Prefs.vehicleName.isNotBlank()) RecState.vehicle.label else "")

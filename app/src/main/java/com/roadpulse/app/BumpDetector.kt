@@ -20,7 +20,7 @@ enum class VehicleType(val id: String, val label: String, val calibrationSec: In
     }
 }
 
-data class Bump(val timeMs: Long, val peak: Double, val sigma: Double, val speedKmh: Double)
+data class Bump(val timeMs: Long, val peak: Double, val sigma: Double, val speedKmh: Double, val spanMs: Long = 0)
 
 /**
  * Turns a stream of acceleration magnitudes (gravity already removed, m/s^2) into bump events.
@@ -49,6 +49,7 @@ class BumpDetector(val vehicle: VehicleType) {
 
     private var windowStart = -1L
     private var bestMs = 0L
+    private var lastStrongMs = 0L
     private var bestMag = 0.0
     private var bestSigma = 0.0
     private var bestSpeed = 0.0
@@ -76,6 +77,7 @@ class BumpDetector(val vehicle: VehicleType) {
         val isBump = sigma >= vehicle.sigma && magnitude >= ABS_FLOOR && timeMs >= lockUntil
         if (isBump) {
             if (windowStart < 0) { windowStart = timeMs; bestMag = 0.0 }
+            lastStrongMs = timeMs
             if (magnitude > bestMag) { bestMag = magnitude; bestMs = timeMs; bestSigma = sigma; bestSpeed = speedKmh }
         } else if (windowStart < 0) {
             adapt(magnitude)
@@ -86,7 +88,7 @@ class BumpDetector(val vehicle: VehicleType) {
     private fun closeIfDue(timeMs: Long, force: Boolean): Bump? {
         if (windowStart < 0) return null
         if (!force && timeMs - windowStart < WINDOW_MS) return null
-        val b = Bump(bestMs, bestMag, bestSigma, bestSpeed)
+        val b = Bump(bestMs, bestMag, bestSigma, bestSpeed, (lastStrongMs - windowStart).coerceAtLeast(0))
         windowStart = -1
         lockUntil = timeMs + LOCK_MS
         return b
@@ -115,4 +117,11 @@ class BumpDetector(val vehicle: VehicleType) {
         const val MIN_STD = 0.05
         const val ADAPT = 0.002
     }
+}
+
+// Project linear acceleration onto gravity to reject lateral braking and turning.
+internal fun verticalImpact(x: Float, y: Float, z: Float, g: FloatArray): Double {
+    val norm = sqrt((g[0]*g[0] + g[1]*g[1] + g[2]*g[2]).toDouble())
+    if (norm !in 7.0..13.0) return sqrt((x*x + y*y + z*z).toDouble())
+    return kotlin.math.abs(x*g[0] + y*g[1] + z*g[2]) / norm
 }

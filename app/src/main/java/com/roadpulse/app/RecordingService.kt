@@ -58,6 +58,11 @@ class RecordingService : LifecycleService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private fun batteryPercent(): Int =
+        (getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager)
+            ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 } ?: -1
+
     private var cur: Seg? = null
     private var recording: Recording? = null
     private var stopping = false
@@ -81,6 +86,7 @@ class RecordingService : LifecycleService() {
 
     private val sm by lazy { getSystemService(SensorManager::class.java) }
     private val gravity = FloatArray(3)
+    private var rotatingUntilNs = 0L
 
     // dead reckoning: keeps the track going for up to 30 s when the satellites drop out (tunnel, flyover, tall buildings)
     private var dr = DeadReckoner()
@@ -120,9 +126,13 @@ class RecordingService : LifecycleService() {
             RecState.error = "Could not start recording: ${e.message}"
             stopSelf(); return
         }
+        RecState.batteryStart = batteryPercent()
+        RecState.batteryNow = RecState.batteryStart
         RecState.recording = true            // from now on the screen stops using the camera; this service owns it
         detector = BumpDetector(v)
         dr = DeadReckoner(); haveGrav = false
+        gravity.fill(0f)
+        rotatingUntilNs = 0L
         segLenSec = Prefs.segmentMinutes.coerceIn(1, 10) * 60
         stopping = false; rollover = false; finished = false; segIndex = 0; keptParts = 0
         session = "trip_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -170,6 +180,7 @@ class RecordingService : LifecycleService() {
         override fun run() {
             if (!RecState.recording || finished) return
             if (!Session.consentOk || tripOwner(Session.token) != recordingDir.name) { stopSession(); return }
+            if (RecState.elapsedSec % 10L == 0L) RecState.batteryNow = batteryPercent()
             RecState.elapsedSec++; segTicks++
             RecState.calibrationPct = detector.calibrationPercent
             RecState.calibrated = detector.calibrated
@@ -202,7 +213,7 @@ class RecordingService : LifecycleService() {
         val name = "${session}_p${"%02d".format(segIndex)}"
         val dir = recordingDir
         val gps = BufferedWriter(FileWriter(File(dir, "$name.csv"))).also { it.write("time,lat,lon,speed,accuracy,src\n") }
-        val bw = BufferedWriter(FileWriter(File(dir, "$name.bumps.csv"))).also { it.write("time_ms,peak,sigma,speed_kmh\n") }
+        val bw = BufferedWriter(FileWriter(File(dir, "$name.bumps.csv"))).also { it.write("time_ms,peak,sigma,speed_kmh,span_ms,wet\n") }
         lastFixLine?.let { gps.write(it) }                                    // the track starts at the last known position
         val seg = Seg(name, gps, bw)
         cur = seg
@@ -311,7 +322,8 @@ class RecordingService : LifecycleService() {
                 gravity[0] = 0.98f * gravity[0] + 0.02f * x; gravity[1] = 0.98f * gravity[1] + 0.02f * y; gravity[2] = 0.98f * gravity[2] + 0.02f * z
                 x -= gravity[0]; y -= gravity[1]; z -= gravity[2]
             }
-            val mag = sqrt((x * x + y * y + z * z).toDouble())
+            if (e.timestamp < rotatingUntilNs) return
+            val mag = verticalImpact(x, y, z, if (haveGrav) drGrav else gravity)
             val tMs = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - e.timestamp) / 1_000_000L
             val speed = if (SystemClock.elapsedRealtime() - lastFixElapsed > 3000) 0.0 else lastSpeedMs * 3.6
             detector.feed(tMs, mag, speed)?.let { onBump(it) }
@@ -340,15 +352,21 @@ class RecordingService : LifecycleService() {
                     for (i in 0..2) drGrav[i] = 0.9f * drGrav[i] + 0.1f * e.values[i]
                     haveGrav = true
                 }
-                Sensor.TYPE_GYROSCOPE -> if (haveGrav) dr.onGyro(System.currentTimeMillis(), e.values[0], e.values[1], e.values[2], drGrav[0], drGrav[1], drGrav[2])
+                Sensor.TYPE_GYROSCOPE -> {
+                    // Suppress rapid phone handling without retaining raw gyroscope samples.
+                    val v = e.values
+                    if (v[0]*v[0] + v[1]*v[1] + v[2]*v[2] > 2.25f)
+                        rotatingUntilNs = e.timestamp + 300_000_000L
+                    if (haveGrav) dr.onGyro(System.currentTimeMillis(), e.values[0], e.values[1], e.values[2], drGrav[0], drGrav[1], drGrav[2])
+                }
             }
         }
         override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
     }
 
     private fun startDeadReckoning() {
-        val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return              // no gyroscope: the gap simply stays a gap
-        sm.registerListener(drCb, gyro, SensorManager.SENSOR_DELAY_GAME, handler)
+        val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)              // no gyroscope: the gap simply stays a gap
+        if (gyro != null) sm.registerListener(drCb, gyro, SensorManager.SENSOR_DELAY_GAME, handler)
         val grav = sm.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (grav != null) sm.registerListener(drCb, grav, SensorManager.SENSOR_DELAY_GAME, handler)
     }
@@ -364,7 +382,7 @@ class RecordingService : LifecycleService() {
     private fun onBump(b: Bump) {
         try {
             cur?.let {
-                it.bumps.write("${b.timeMs},${"%.2f".format(Locale.US, b.peak)},${"%.2f".format(Locale.US, b.sigma)},${"%.1f".format(Locale.US, b.speedKmh)}\n")
+                it.bumps.write("${b.timeMs},${"%.2f".format(Locale.US, b.peak)},${"%.2f".format(Locale.US, b.sigma)},${"%.1f".format(Locale.US, b.speedKmh)},${b.spanMs},${if (RecState.wetRoad) 1 else 0}\n")
                 it.bumps.flush(); it.bumpCount++
             }
         } catch (_: Exception) { }

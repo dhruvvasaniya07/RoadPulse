@@ -363,6 +363,15 @@ def load_model(weights):
     return YOLO(str(weights))
 
 
+def apparent_area(area, bottom):
+    """Normalize toward 75% frame height for a level, forward-facing camera."""
+    if not 0.50 <= bottom < 0.98:
+        return area
+    # A fixed horizon is approximate. Bound the correction for uncalibrated mounts.
+    scale = min(2.0, max(0.5, (0.35 / (bottom - 0.40)) ** 2))
+    return min(100.0, area * scale)
+
+
 def make_detect_fn(model, conf=0.25, imgsz=640, device=None):
     def detect(frame):
         r = model.predict(frame, conf=conf, imgsz=imgsz, verbose=False, device=device)[0]
@@ -459,7 +468,7 @@ def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None,
                     ok2, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
                     bw, bh = best[2] - best[0], best[3] - best[1]
                     cur.update(conf=best[4], t_best=t, frame_idx=idx, jpg=jpg.tobytes() if ok2 else b"",
-                               dets=[tuple(d) for d in dets], area_pct=100.0 * bw * bh / (W * H))
+                               bottom=best[3] / H, dets=[tuple(d) for d in dets], area_pct=100.0 * bw * bh / (W * H))
         if writer is not None:
             vis = frame
             _draw_boxes(vis, last_dets)
@@ -495,7 +504,7 @@ def process_video(video_path, detect_fn, out_dir, track: GPSTrack | None = None,
             gps_quality=loc["quality"] if loc else "no-gps", confidence=round(e["conf"], 3),
             loc_class=loc.get("loc_class") if loc else None, loc_radius_m=loc.get("radius_m") if loc else None,
             hits=e["hits"], duration_s=round(e["t_last"] - e["t_start"], 2),
-            box_area_pct=round(e["area_pct"], 2), snapshot=snap_name))
+            adjusted_area=apparent_area(e["area_pct"], e["bottom"]), box_area_pct=round(e["area_pct"], 2), snapshot=snap_name))
 
     km = 0.0
     if track is not None:
