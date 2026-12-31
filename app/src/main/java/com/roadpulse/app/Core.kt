@@ -60,7 +60,7 @@ object Prefs {
     var loopMode: Boolean get() = bool("loopMode", true); set(v) = put("loopMode", v)
     var wifiOnly: Boolean get() = bool("wifiOnly", true); set(v) = put("wifiOnly", v)
     var autoUpload: Boolean get() = bool("autoUpload", true); set(v) = put("autoUpload", v)
-    var dashcamMode: Boolean get() = bool("dashcamMode", false); set(v) = put("dashcamMode", v)
+    val dashcamMode: Boolean get() = true
     var storageCapMb: Int get() = sp.getInt("storageCapMb", 4096); set(v) = sp.edit().putInt("storageCapMb", v).apply()
     var freeSpace: Boolean get() = bool("freeSpace", false); set(v) = put("freeSpace", v)
     /** 0 = follow the phone, 1 = light, 2 = dark */

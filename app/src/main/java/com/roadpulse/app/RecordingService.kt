@@ -38,8 +38,7 @@ internal val LocalTrip.protectionFile get() = File(dir, "$name.protected")
 /**
  * Records a trip as a foreground service, so it keeps going when the screen turns off or you switch apps.
  * The trip is cut into parts (default 1 minute). Each part is its own set of files:
- * video + GPS track + bumps felt by the phone + info file. In Loop mode, parts in which the phone felt no bump
- * are thrown away (the one right before a bump part is kept for context).
+ * video + GPS track + bumps felt by the phone + info file. Dashcam storage limits apply to eligible clips.
  */
 class RecordingService : LifecycleService() {
 
@@ -74,8 +73,8 @@ class RecordingService : LifecycleService() {
     private lateinit var recordingDir: File
     private var session = ""
     private var keptParts = 0
+    private var queuedParts = 0
     private var detector = BumpDetector(VehicleType.CAR)
-    private var pendingUnflagged: LocalTrip? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
@@ -134,7 +133,7 @@ class RecordingService : LifecycleService() {
         gravity.fill(0f)
         rotatingUntilNs = 0L
         segLenSec = Prefs.segmentMinutes.coerceIn(1, 10) * 60
-        stopping = false; rollover = false; finished = false; segIndex = 0; keptParts = 0
+        stopping = false; rollover = false; finished = false; segIndex = 0; keptParts = 0; queuedParts = 0
         session = "trip_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "roadpulse:rec")
             .apply { acquire(12 * 3600 * 1000L) }
@@ -156,13 +155,12 @@ class RecordingService : LifecycleService() {
         if (finished) return
         finished = true
         cleanup()
-        pendingUnflagged?.takeUnless { it.protectionFile.exists() }?.delete(); pendingUnflagged = null                   // loop mode: unflagged tail is dropped
         val kept = keptParts
         RecState.recording = false                                             // after unbind: the screen may take the camera back
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (kept > 0) Notifs.result(this, 2001, "Trip saved",
-            if (Prefs.autoUpload) "$kept part(s) will upload ${if (Prefs.wifiOnly) "on Wi-Fi" else "automatically"}." else "Open RoadPulse > Upload to send it.")
+            "$kept parts recorded · $queuedParts bump clips queued. Review clips in Upload.")
         Bus.changed()
     }
 
@@ -203,7 +201,6 @@ class RecordingService : LifecycleService() {
         if (finished || stopping) return
         if (recordingDir.usableSpace < 500L * 1024 * 1024) {
             RecState.error = "Recording stopped: phone storage is almost full."
-            pendingUnflagged = null // Preserve the loop tail on a storage stop.
             finishSession()
             return
         }
@@ -250,16 +247,12 @@ class RecordingService : LifecycleService() {
     }
 
     private fun keep(trip: LocalTrip, flagged: Boolean) {
-        if (Prefs.dashcamMode) {
-            if (flagged) queue(trip)
-            trimDashcam()
-            return
+        keptParts++
+        if (flagged && Prefs.autoUpload) {
+            Uploader.enqueue(this, trip)
+            queuedParts++
         }
-        if (Prefs.loopMode) {
-            if (!flagged) { pendingUnflagged?.takeUnless { it.protectionFile.exists() }?.delete(); pendingUnflagged = trip; return }
-            pendingUnflagged?.let { queue(it) }; pendingUnflagged = null
-        }
-        queue(trip)
+        trimDashcam()
     }
 
     private fun trimDashcam() {
@@ -284,11 +277,6 @@ class RecordingService : LifecycleService() {
             if (trip.video.exists()) break
             total -= sizes.getValue(trip.name)
         }
-    }
-
-    private fun queue(trip: LocalTrip) {
-        keptParts++
-        if (Prefs.autoUpload) Uploader.enqueue(this, trip)
     }
 
     // ------------------------------------------------------------------ GPS

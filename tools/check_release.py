@@ -58,10 +58,13 @@ def check(args):
         print(launch, flush=True)
         if "Status: ok" not in launch:
             raise RuntimeError("Activity did not start")
-        for _ in range(8):
+        for _ in range(14):
             time.sleep(3)
-            adb("shell", "uiautomator", "dump", "/sdcard/rp-check.xml")
-            ui = ET.fromstring(adb("shell", "cat", "/sdcard/rp-check.xml"))
+            try:
+                adb("shell","uiautomator","dump","/sdcard/rp-check.xml")
+                ui=ET.fromstring(adb("shell","cat","/sdcard/rp-check.xml"))
+            except (RuntimeError,ET.ParseError):
+                continue
             labels = {n.get("text") for n in ui.iter() if n.get("package") == PACKAGE}
             if {"Username", "Password", "v" + args.version} <= labels and any("sign in" in s.lower() for s in labels if s):
                 break

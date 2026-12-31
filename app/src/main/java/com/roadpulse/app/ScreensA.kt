@@ -48,6 +48,11 @@ import kotlinx.coroutines.withContext
 // =====================================================================================================  LOGIN
 @Composable
 fun LoginScreen() {
+    var guide by remember { mutableStateOf(false) }
+    if (guide) {
+        QuickTour { guide = false }
+        return
+    }
     val scope = rememberCoroutineScope()
     var user by remember { mutableStateOf(Prefs.username) }
     var pass by remember { mutableStateOf("") }
@@ -148,6 +153,7 @@ fun LoginScreen() {
             enabled = !busy && (!creating || checks.valid), busy = busy, height = 56.dp)
         Spacer(Modifier.height(12.dp))
         if (creating) Txt("After sign-up, you must accept the privacy notice.", RpT.bodySm, rp.onSurfaceVariant)
+        if (!creating) TextAction("How RoadPulse works", { guide = true }, icon = R.drawable.ic_info)
         TextAction(if (creating) "Already have an account? Sign in" else "New to RoadPulse? Create an account", { switchPage() })
         Spacer(Modifier.height(32.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -293,12 +299,9 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
     var vehicle by remember { mutableStateOf(Prefs.vehicle) }
     var vname by remember { mutableStateOf(Prefs.vehicleName) }
     var seg by remember { mutableIntStateOf(Prefs.segmentMinutes) }
-    var dashcam by remember { mutableStateOf(Prefs.dashcamMode) }
     var cap by remember { mutableIntStateOf(Prefs.storageCapMb) }
-    var loop by remember { mutableStateOf(Prefs.loopMode) }
     var auto by remember { mutableStateOf(Prefs.autoUpload) }
     var wifi by remember { mutableStateOf(Prefs.wifiOnly) }
-    var free by remember { mutableStateOf(Prefs.freeSpace) }
     val vt = VehicleType.fromId(vehicle)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -371,14 +374,11 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
                 Field("Vehicle name (optional)", vname, { vname = it; Prefs.vehicleName = it })
                 Txt("Length of each part", RpT.labelMd, rp.onSurfaceVariant)
                 ChipRow { listOf(1, 2, 5).forEach { m -> Chip("$m min", seg == m, { seg = m; Prefs.segmentMinutes = m }) } }
-                SwitchRow("Dashcam mode (keep footage on phone)", "Footage stays on your phone. Bump clips upload automatically; anything you upload or import yourself is sent as recorded.", dashcam) { dashcam = it; Prefs.dashcamMode = it }
-                if (dashcam) {
-                    Txt("Storage cap · oldest unprotected phone clips are deleted first", RpT.bodySm, rp.onSurfaceVariant)
-                    ChipRow { listOf(2, 4, 8).forEach { gb -> Chip("$gb GB", cap == gb * 1024, { cap = gb * 1024; Prefs.storageCapMb = cap }) } }
-                } else SwitchRow("Road-data mode", "Keep only parts where the phone felt a bump (plus the part before it). Saves storage.", loop) { loop = it; Prefs.loopMode = it }
-                SwitchRow("Upload automatically", "Send finished parts to the server without asking.", auto) { auto = it; Prefs.autoUpload = it }
+                Tag("Dashcam always on", rp.secondaryContainer, rp.onSecondaryContainer, R.drawable.ic_videocam)
+                Txt("Start manually. Clips stay on this phone. The oldest unprotected non-bump clips are removed first at the limit.", RpT.bodySm, rp.onSurfaceVariant)
+                ChipRow { listOf(2, 4, 8).forEach { gb -> Chip("$gb GB", cap == gb * 1024, { cap = gb * 1024; Prefs.storageCapMb = cap }) } }
+                SwitchRow("Upload automatically", "Queue bump clips only. Send other clips manually from Upload.", auto) { auto = it; Prefs.autoUpload = it }
                 SwitchRow("Wi-Fi only", "Wait for Wi-Fi so mobile data is not used.", wifi) { wifi = it; Prefs.wifiOnly = it }
-                SwitchRow("Free phone storage", if (dashcam) "Paused in dashcam mode." else "Delete the recording from the phone once the server has analysed it.", free) { free = it; Prefs.freeSpace = it }
                 if (!notif && Build.VERSION.SDK_INT >= 33) TextAction("Allow notifications (recording and results)", askNotif, icon = R.drawable.ic_notifications)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(rp.outlineVariant))
                 Txt("Tip: to keep recording reliably with the screen off, set Battery to “Unrestricted” for RoadPulse.", RpT.bodySm, rp.onSurfaceVariant)
@@ -444,7 +444,7 @@ private fun ActiveTrip() {
             Tile(Modifier.weight(1f), R.drawable.ic_sensors, "Motion sensor",
                 if (RecState.calibrated) "Ready" else "Calibrating ${RecState.calibrationPct}%",
                 if (RecState.calibrated) "${RecState.bumps} bumps felt" else "Drive smoothly above ${RecState.vehicle.minSpeedKmh.toInt()} km/h")
-            Tile(Modifier.weight(1f), R.drawable.ic_photo_camera, "Recording", "${Prefs.segmentMinutes}-min parts", if (Prefs.dashcamMode) "Dashcam mode" else if (Prefs.loopMode) "Road-data mode" else "Keeping all parts")
+            Tile(Modifier.weight(1f), R.drawable.ic_photo_camera, "Recording", "${Prefs.segmentMinutes}-min parts", "Dashcam mode")
         }
         if (RecState.error != null) Banner(RecState.error!!, rp.warningContainer, rp.onWarningContainer, R.drawable.ic_warning)
         PillButton("Stop recording", { RecordingService.stop(ctx) }, Modifier.fillMaxWidth(), icon = R.drawable.ic_stop_circle,

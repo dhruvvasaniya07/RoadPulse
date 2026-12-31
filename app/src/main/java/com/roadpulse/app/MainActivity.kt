@@ -47,7 +47,13 @@ fun Root() {
         if (!Session.loggedIn) { SystemBars(dark); LoginScreen() }
         else if (!Session.consentOk) { SystemBars(dark); ConsentScreen() }          // nothing is recorded or uploaded before this
         else key(Session.token) {
-            Shell(dark, mode) { mode = it }
+            var checked by rememberSaveable { mutableStateOf(RecState.recording) }
+            if (!checked && !RecState.recording) {
+                SystemBars(dark)
+                LaunchChecks { checked = true }
+            } else {
+                Shell(dark, mode) { mode = it }
+            }
         }
     }
 }
