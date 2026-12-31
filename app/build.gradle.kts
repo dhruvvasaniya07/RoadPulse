@@ -19,7 +19,7 @@ android {
         applicationId = "com.roadpulse.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 20
+        versionCode = 25
         versionName = "2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

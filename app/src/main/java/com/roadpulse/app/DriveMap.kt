@@ -185,7 +185,13 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     var automatic by remember { mutableStateOf(true) }
     var origin by remember { mutableStateOf<NavPoint?>(null) }
     var joined by remember { mutableStateOf(false) }
+    var cachedOnly by remember { mutableStateOf(false) }
+    var itinerary by remember { mutableStateOf(false) }
     val g = guide
+    DisposableEffect(map,cachedOnly,g!=null) {
+        if(cachedOnly && g!=null) map.setUseDataConnection(false)
+        onDispose { if(cachedOnly) map.setUseDataConnection(true) }
+    }
     val dest = pin
     LaunchedEffect(g,dest) {
         layer.items.clear()
@@ -225,6 +231,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
             }.sorted()
         }
     }
+    val zones=remember(hazards) { hazardZones(hazards.orEmpty()) }
     val pos = progress?.takeIf { fix != null && g != null && !preview }
     val remaining = if (g!=null && pos!=null) (g.line.lengths.last()-pos.along).coerceAtLeast(0.0) else 0.0
     val outside = pos!=null && pos.gap>22
@@ -261,10 +268,11 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
         }
     }
     val warning = pos?.let { ahead(it,hazards.orEmpty(),fix?.speed?.toDouble() ?: 0.0,vehicle.lead+if(wet) 5 else 0) }
-    var voice by remember { mutableStateOf(false) }
+    var voice by remember { mutableStateOf(0) }
     val alertAt = if (warning != null && remaining > 20)
         hazards.orEmpty().firstOrNull { it >= pos.along + 5 } else null
     val voiceState = hazardVoice(voice, g, alertAt)
+    val nearby=if(pos!=null && !outside) zones.firstOrNull { it.first-pos.along in 0.0..500.0 } else null
     val turn = g?.turns?.firstOrNull { it.first > (pos?.along ?: 0.0)+4 }
     val blue = if(dark) Color(0xff86baff) else Color(0xff125ddd)
     val ink = if(dark) Color(0xfff2f6ff) else Color(0xff14253d)
@@ -292,6 +300,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     }
     fun reset() {
         request?.cancel()
+        cachedOnly=false; itinerary=false
         gate.reset(); choices=emptyList(); origin=null; joined=false; compared=false; preferFewer=false; preferProfile=false
         guide=null; pin=null; progress=null; preview=false; query=""; places=emptyList()
         message=""; loading=false; searching=false; follow=true; centered=false
@@ -328,7 +337,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
         profileCost(it.first.seconds,it.second.risk,vehicle,wet)
     }
     fun directions(compare:Boolean=false) {
-        if(loading) return
+        if(loading || cachedOnly) return
         val f=fix ?: return
         val target=dest ?: return
         val rerouting=g!=null && !preview
@@ -338,7 +347,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
             try {
                 val start=if(compare && origin!=null) origin!! else NavPoint(f.latitude,f.longitude)
                 if(compare && g!=null && reports!=null) {
-                    val options=rank(listOf(g)+alternatives(start,target),reports)
+                    val options=rank((listOf(g)+alternatives(start,target)).distinctBy { it.line.path },reports)
 
 
                     choices=options
@@ -372,9 +381,9 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
             finally { loading=false }
         }
     }
-    LaunchedEffect(fix,automatic,preview,g,loading) {
+    LaunchedEffect(fix,automatic,preview,g,loading,cachedOnly) {
         val f=fix
-        if(!automatic || f==null || g==null || preview || loading) {
+        if(cachedOnly || !automatic || f==null || g==null || preview || loading) {
             gate.reset()
         } else {
             val heading=if(f.hasBearing() && f.speed>2) f.bearing.toDouble() else null
@@ -387,7 +396,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     if(info) AlertDialog(onDismissRequest={info=false},title={Text("RoadPulse map")},text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Orange dots are reports. Red dots have independent confirmation. A shaded area shows uncertain position.")
-            Text("Search and directions use Azure and Geoapify. OSRM fallback logs route endpoints. Traffic estimates are approximate, not live. Speed adjustments stay on this phone. Compare balances time and report evidence for your vehicle. These are driving routes without vehicle access or clearance checks. Voice warnings work while this map is open.")
+            Text("Search and directions use Azure and Geoapify. OSRM fallback logs route endpoints. Traffic estimates are approximate, not live. Speed adjustments stay on this phone. Compare balances time and report evidence for your vehicle. These are driving routes without vehicle access or clearance checks. Tap Voice to cycle English, Hindi, Gujarati and off. Install speech voices in Android settings if unavailable. Alerts require this map to stay open.")
             Text("Use while parked. Locations and reports may be inaccurate.")
         }
     },confirmButton={TextButton(onClick={info=false}){Text("Got it")}})
@@ -440,7 +449,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                     fix==null -> "Waiting for GPS"
                     loading -> "Finding a new route…"
                     waiting -> "Join the highlighted road"
-                    off -> if(automatic && moving) "Checking your position…" else "Off route"
+                    off -> if(cachedOnly) "Off route · reconnect for directions" else if(automatic && moving) "Checking your position…" else "Off route"
                     pos==null -> "Locating on route…"
                     remaining<=20 -> "Near destination"
                     turn!=null -> distance(turn.first-pos.along)+"  ·  "+turn.second
@@ -448,6 +457,9 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                 },Modifier.padding(18.dp),color=Color.White,style=MaterialTheme.typography.titleLarge,maxLines=3)
             }
         }
+        if(nearby!=null && warning==null && pos!=null)
+            Text("Rough stretch in "+distance(nearby.first-pos.along)+" · "+nearby.second+" reports within 150 m",
+                Modifier.fillMaxWidth().background(Color(0xff754800),RoundedCornerShape(16.dp)).padding(12.dp),color=Color.White)
         if(warning!=null && remaining>20) Text(if(wet) "Wet road · possible hidden hazard $warning m" else "Possible pothole ahead · $warning m",Modifier.padding(top=8.dp).fillMaxWidth().background(Color(0xffaf2818),RoundedCornerShape(18.dp)).padding(16.dp),color=Color.White,style=MaterialTheme.typography.titleMedium)
         if(message.isNotBlank()) Text(message,Modifier.padding(top=8.dp).background(panel,RoundedCornerShape(12.dp)).padding(10.dp),color=danger)
     }
@@ -483,6 +495,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                     if(wet) Text("Earlier alerts and wet-impact checks while recording. No flood detection.",color=muted,style=MaterialTheme.typography.bodySmall)
                 }
                 if(preview && g!=null) {
+                    if(zones.isNotEmpty()) Text("Rough stretches · "+zones.size+" · First at "+distance(zones.first().first),color=ink,style=MaterialTheme.typography.bodyMedium)
                     Text("Road Health Index · "+(health?.let { "$it/100" } ?: "Insufficient data"),color=ink,style=MaterialTheme.typography.titleMedium)
                     Text("Based on reports, not surveyed coverage. Higher means fewer weighted reports per km.",color=muted,style=MaterialTheme.typography.labelSmall)
                     if(choices.isNotEmpty()) {
@@ -506,17 +519,34 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                                 }
                             }
                         }
-                    } else if(reports!=null) {
+                    } else if(reports!=null && !cachedOnly) {
                         TextButton(onClick={directions(true)},enabled=!loading,colors=ButtonDefaults.textButtonColors(contentColor=blue)) {
                             Text("Compare for ${vehicle.title.lowercase()}")
                         }
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                        TextButton(onClick={ voice=!voice },colors=ButtonDefaults.textButtonColors(contentColor=blue)) { Text(voiceState) }
+                        TextButton(onClick={ voice=(voice+1)%4 },colors=ButtonDefaults.textButtonColors(contentColor=blue)) { Text(voiceState) }
                         Text("Auto reroute",color=ink,style=MaterialTheme.typography.bodyMedium)
-                        Switch(checked=automatic,onCheckedChange={automatic=it})
+                        Switch(enabled=!cachedOnly,checked=automatic && !cachedOnly,onCheckedChange={automatic=it})
                     }
                     Text("Driving routes only · OSRM logs endpoints. Check vehicle access.",color=muted,style=MaterialTheme.typography.labelSmall)
+                }
+                if(g!=null) {
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                        TextButton(enabled=!loading,onClick={cachedOnly=!cachedOnly}) {
+                            Text(if(cachedOnly) "Resume online" else "Use cached route",color=blue)
+                        }
+                        TextButton(onClick={itinerary=!itinerary}) {
+                            Text(if(itinerary) "Hide turns" else "Upcoming turns",color=blue)
+                        }
+                    }
+                    if(cachedOnly) Text("This session only · GPS and loaded alerts · Tiles may be missing · Rerouting off",color=muted,style=MaterialTheme.typography.labelSmall)
+                    if(itinerary) {
+                        val travelled=pos?.along ?: 0.0
+                        val steps=g.turns.filter { it.first>travelled+4 }.take(6)
+                        if(steps.isEmpty()) Text("No more turn cues",color=muted)
+                        steps.forEach { Text(distance(it.first-travelled)+" · "+it.second,color=ink,style=MaterialTheme.typography.bodySmall) }
+                    }
                 }
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -539,9 +569,9 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                     }
                     if(dest==null) TextButton(onClick={info=true},colors=ButtonDefaults.textButtonColors(containerColor=accentSoft,contentColor=blue)) {
                         Text("${reports?.size ?: "…"} reports")
-                    } else if(driving && !off) TextButton(onClick={voice=!voice},colors=ButtonDefaults.textButtonColors(contentColor=blue)) {Text(voiceState)}
-                    else Button(onClick={ if(preview){ gate.reset(); preview=false; centered=false; follow=true } else directions() },
-                        enabled=fix!=null && !loading && !searching,colors=ButtonDefaults.buttonColors(containerColor=blue,contentColor=panel,disabledContainerColor=card,disabledContentColor=muted)) {
+                    } else if(driving && !off) TextButton(onClick={voice=(voice+1)%4},colors=ButtonDefaults.textButtonColors(contentColor=blue)) {Text(voiceState)}
+                    else Button(onClick={ if(preview){ itinerary=false; gate.reset(); preview=false; centered=false; follow=true } else directions() },
+                        enabled=fix!=null && !loading && !searching && (preview || !cachedOnly),colors=ButtonDefaults.buttonColors(containerColor=blue,contentColor=panel,disabledContainerColor=card,disabledContentColor=muted)) {
                         Text(if(preview) "Start" else if(off) "Reroute" else "Directions")
                     }
                     if(g!=null) IconButton(onClick={reset()}){MapGlyph("End",danger)}

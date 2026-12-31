@@ -34,6 +34,17 @@ internal class RouteLine(val path: List<NavPoint>) {
         return best
     }
 }
+internal fun hazardZones(offsets:List<Double>):List<Pair<Double,Int>> {
+    val zones=mutableListOf<Pair<Double,Int>>()
+    for (point in offsets.sorted()) {
+        val prior=zones.lastOrNull()
+        if(prior!=null && point-prior.first<=150.0)
+            zones[zones.lastIndex]=prior.first to prior.second+1
+        else zones.add(point to 1)
+    }
+    return zones.filter { it.second>=2 }
+}
+
 internal fun ahead(fix: Match, hazards: List<Double>, speed: Double, lead:Int=8): Int? {
     if (fix.gap > 22 || speed < 1.5) return null
     val limit = (speed*lead).coerceIn(if(lead>11) 90.0 else 60.0,if(lead>11) 350.0 else 250.0)
