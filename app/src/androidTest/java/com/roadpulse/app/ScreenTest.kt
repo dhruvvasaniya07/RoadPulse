@@ -24,7 +24,7 @@ class ScreenTest {
     }
 
     @Test fun permissions() {
-        ui.setContent { RoadPulseTheme { RecordScreen(null, null, {}, {}) } }
+        ui.setContent { RoadPulseTheme { RecordScreen(null, null, 0, {}, {}, {}) } }
         ui.onNodeWithText("Grant permissions").assertExists()
     }
 

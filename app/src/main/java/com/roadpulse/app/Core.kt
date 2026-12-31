@@ -62,7 +62,9 @@ object Prefs {
     var autoUpload: Boolean get() = bool("autoUpload", true); set(v) = put("autoUpload", v)
     val dashcamMode: Boolean get() = true
     var storageCapMb: Int get() = sp.getInt("storageCapMb", 4096); set(v) = sp.edit().putInt("storageCapMb", v).apply()
-    var freeSpace: Boolean get() = bool("freeSpace", false); set(v) = put("freeSpace", v)
+    // Account-scoped opt-in. Never inherit the old pre-dashcam freeSpace flag.
+    fun deleteUploaded(owner: String) = bool("deleteUploaded27_$owner", false)
+    fun setDeleteUploaded(owner: String, enabled: Boolean) = put("deleteUploaded27_$owner", enabled)
     /** 0 = follow the phone, 1 = light, 2 = dark */
     var theme: Int get() = sp.getInt("theme", 0); set(v) = sp.edit().putInt("theme", v).apply()
 }

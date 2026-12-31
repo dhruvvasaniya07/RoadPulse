@@ -28,7 +28,8 @@ object Uploader {
         if (st.status == "not_uploaded" || st.status == "error") trip.saveState(st.copy(status = "queued", error = ""))
         val net = if (Prefs.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val req = OneTimeWorkRequestBuilder<UploadWorker>()
-            .setInputData(workDataOf("owner" to owner, "name" to trip.name))
+            .setInputData(workDataOf("owner" to owner, "name" to trip.name,
+                "deleteUploaded27" to (Prefs.deleteUploaded(owner) && !trip.protectionFile.exists())))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(net).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -97,7 +98,16 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                             val n = j.potholes ?: 0
                             trip.saveState(TripState(status = "done", progress = 1f, jobId = st.jobId, found = n, potholes = n, tripId = j.tripId ?: 0))
                             Notifs.result(applicationContext, name.hashCode(), "Trip analysed", "$n pothole(s) found · ${trip.meta().title}")
-                            if (Prefs.freeSpace && !Prefs.dashcamMode && !trip.protectionFile.exists()) trip.delete()
+                            synchronized(ClipRetention) {
+                                if (ClipRetention.shouldDelete(
+                                        inputData.getBoolean("deleteUploaded27", false),
+                                        Prefs.deleteUploaded(owner), trip.protectionFile.exists(),
+                                        Session.token == token && Session.consentOk && !isStopped,
+                                        j.status, j.tripId)) {
+                                    // Only the app-owned local copy and its companion files.
+                                    if (trip.video.delete()) trip.delete()
+                                }
+                            }
                             return@withContext Result.success()
                         }
                         "error" -> {

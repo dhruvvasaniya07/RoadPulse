@@ -32,15 +32,15 @@ private data class Lesson(val icon: Int, val title: String, val body: String)
 internal fun QuickTour(close: () -> Unit) {
     val steps = listOf(
         Lesson(R.drawable.ic_photo_camera, "Set up while parked",
-            "In Record, allow camera and precise location. Mount your phone securely with the road in view. Choose your vehicle and wait for a good GPS fix."),
+            "In Record, allow camera and precise location. Mount your phone securely with the road in view. Choose your vehicle for bump calibration and wait for a good GPS fix."),
         Lesson(R.drawable.ic_videocam, "You control the camera",
             "Dashcam mode is always on. Tap Start recording to begin. Recording continues with the screen off. Park before tapping Stop recording. The other tabs are locked during capture."),
         Lesson(R.drawable.ic_cloud_upload, "Choose what to share",
-            "Clips stay on your phone up to the storage limit. With automatic upload on, bump clips are queued. Use Upload to send other clips or import video. Local footage is unmasked."),
+            "Clips stay local up to the storage limit unless you enable deletion after upload. With automatic upload on, bump clips are queued. Use Upload to send other clips or import video. Local footage is unmasked."),
         Lesson(R.drawable.ic_route, "Check the results",
             "Open Trips to see detections after analysis. Privacy masking runs separately. Reopen the trip later for verified playback. Masks may miss people or vehicles."),
         Lesson(R.drawable.ic_map, "Plan a route",
-            "Before driving, open Community map and tap Navigate. Pin a destination, get directions and compare routes. Tap Voice to choose a warning language. Keep the map open. Reports may be missing or outdated.")
+            "Before driving, open Community map and tap Navigate. Choose a navigation category, pin a destination and compare routes. This choice does not change bump calibration. Tap Voice to choose a warning language. Keep the map open. Reports may be missing or outdated.")
     )
     var index by rememberSaveable { mutableIntStateOf(0) }
     val step = steps[index]
@@ -153,7 +153,8 @@ internal fun LaunchChecks(continueToApp: () -> Unit) {
                     " · ${Prefs.storageCapMb / 1024} GB limit. Oldest eligible non-bump clips are removed first.", low)
                 CheckItem(R.drawable.ic_cloud_upload, "Uploads",
                     uploadSummary(Prefs.autoUpload, Prefs.wifiOnly, network?.activeNetwork != null, network?.isActiveNetworkMetered == true) +
-                        "\n" + (info?.second ?: "Checking queue…"))
+                        "\n" + (info?.second ?: "Checking queue…") +
+                        if (tripOwner(Session.token)?.let { Prefs.deleteUploaded(it) } == true) "\nDelete after analysis is on" else "\nKeep phone copies")
                 CheckItem(R.drawable.ic_lock, "Privacy", "Local recordings are unmasked. Uploads send original video and available trip data to Azure. Playback uses verified masks that can miss people or vehicles.")
             }
         }

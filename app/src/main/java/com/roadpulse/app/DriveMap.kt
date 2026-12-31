@@ -1,6 +1,8 @@
 package com.roadpulse.app
 
 import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,8 +180,9 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     var choices by remember { mutableStateOf<List<Pair<Guide,RouteScore>>>(emptyList()) }
     var compared by remember { mutableStateOf(false) }
     val profilePrefs=remember { ctx.getSharedPreferences("routing20",0) }
-    var vehicle by remember { mutableStateOf(VehicleProfile.entries.firstOrNull { it.name==profilePrefs.getString("profile","Car") } ?: VehicleProfile.Car) }
+    var vehicle by remember { mutableStateOf(NavigationProfile.restore(profilePrefs.getString("profile",null))) }
     val wet = RecState.wetRoad
+    var chooseProfile by remember { mutableStateOf(false) }
     var preferProfile by remember { mutableStateOf(false) }
     var preferFewer by remember { mutableStateOf(false) }
     var automatic by remember { mutableStateOf(true) }
@@ -267,7 +270,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
             }.map { it.evidence })
         }
     }
-    val warning = pos?.let { ahead(it,hazards.orEmpty(),fix?.speed?.toDouble() ?: 0.0,vehicle.lead+if(wet) 5 else 0) }
+    val warning = pos?.let { ahead(it,hazards.orEmpty(),fix?.speed?.toDouble() ?: 0.0,vehicle.warningLead(wet)) }
     var voice by remember { mutableStateOf(0) }
     val alertAt = if (warning != null && remaining > 20)
         hazards.orEmpty().firstOrNull { it >= pos.along + 5 } else null
@@ -393,10 +396,15 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
     }
     androidx.activity.compose.BackHandler(enabled=dest!=null || query.isNotEmpty() || loading) { reset() }
     val driving=g!=null && !preview
+    if(chooseProfile) CategoryDialog(vehicle,wet,{chooseProfile=false}) { option ->
+        vehicle=option
+        profilePrefs.edit().putString("profile",option.name).apply()
+        chooseProfile=false
+    }
     if(info) AlertDialog(onDismissRequest={info=false},title={Text("RoadPulse map")},text={
         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Orange dots are reports. Red dots have independent confirmation. A shaded area shows uncertain position.")
-            Text("Search and directions use Azure and Geoapify. OSRM fallback logs route endpoints. Traffic estimates are approximate, not live. Speed adjustments stay on this phone. Compare balances time and report evidence for your vehicle. These are driving routes without vehicle access or clearance checks. Tap Voice to cycle English, Hindi, Gujarati and off. Install speech voices in Android settings if unavailable. Alerts require this map to stay open.")
+            Text("Search and directions use Azure and Geoapify. OSRM fallback logs route endpoints. Traffic estimates are approximate, not live. Speed adjustments stay on this phone. Compare uses your navigation category to rank routes. Emergency selects the shortest estimated time. These are driving routes without vehicle access or clearance checks. Tap Voice to cycle English, Hindi, Gujarati and off. Install speech voices in Android settings if unavailable. Alerts require this map to stay open.")
             Text("Use while parked. Locations and reports may be inaccurate.")
         }
     },confirmButton={TextButton(onClick={info=false}){Text("Got it")}})
@@ -484,14 +492,13 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                 }
                 if(g==null && !loading) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        TextButton(onClick={
-                            vehicle=VehicleProfile.entries[(vehicle.ordinal+1)%VehicleProfile.entries.size]
-                            profilePrefs.edit().putString("profile",vehicle.name).apply()
-                        }) { Text(vehicle.title+"  ↻",color=blue) }
-                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick={chooseProfile=true},modifier=Modifier.weight(1f)) {
+                            Text(vehicle.title+"  ▾",color=blue,style=MaterialTheme.typography.titleSmall)
+                        }
                         Text("Monsoon",color=ink)
                         Switch(checked=wet,onCheckedChange={RecState.wetRoad=it})
                     }
+                    Text(vehicle.summary+" · ${vehicle.warningLead(wet)} s alert target",color=muted,style=MaterialTheme.typography.bodySmall)
                     if(wet) Text("Earlier alerts and wet-impact checks while recording. No flood detection.",color=muted,style=MaterialTheme.typography.bodySmall)
                 }
                 if(preview && g!=null) {
@@ -521,7 +528,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                         }
                     } else if(reports!=null && !cachedOnly) {
                         TextButton(onClick={directions(true)},enabled=!loading,colors=ButtonDefaults.textButtonColors(contentColor=blue)) {
-                            Text("Compare for ${vehicle.title.lowercase()}")
+                            Text("Compare for ${vehicle.title}")
                         }
                     }
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
@@ -529,7 +536,7 @@ fun BoxScope.DriveMap(map: MapView, reports: List<MapPt>?, error: String?, prima
                         Text("Auto reroute",color=ink,style=MaterialTheme.typography.bodyMedium)
                         Switch(enabled=!cachedOnly,checked=automatic && !cachedOnly,onCheckedChange={automatic=it})
                     }
-                    Text("Driving routes only · OSRM logs endpoints. Check vehicle access.",color=muted,style=MaterialTheme.typography.labelSmall)
+                    Text("Standard driving routes · No vehicle restriction checks or emergency access. OSRM logs endpoints.",color=muted,style=MaterialTheme.typography.labelSmall)
                 }
                 if(g!=null) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
@@ -657,4 +664,38 @@ internal fun MapAppearance(mode:String,systemDark:Boolean,dark:Boolean,select:(S
             }
         }
     }
+}
+
+@Composable
+internal fun CategoryDialog(vehicle:NavigationProfile, wet:Boolean, dismiss:()->Unit, select:(NavigationProfile)->Unit) {
+    AlertDialog(
+        onDismissRequest={ dismiss() },
+        title={ Text("Navigation category") },
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Choose how Compare ranks routes. Your IMU calibration stays separate in Record.",
+                    style=MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.selectableGroup()) {
+                    NavigationProfile.entries.forEach { option ->
+                        Row(Modifier.fillMaxWidth().selectable(
+                            selected=vehicle==option, role=Role.RadioButton, onClick={
+                                select(option)
+                            }).padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                            RadioButton(selected=vehicle==option,onClick=null)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(option.title,style=MaterialTheme.typography.titleMedium)
+                                Text(option.summary,style=MaterialTheme.typography.bodySmall)
+                                Text("Alert target · ${option.warningLead(wet)} s",style=MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+                Text("Standard driving routes only. Check road restrictions, height and weight limits. No emergency access or traffic priority.",
+                    style=MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton={ TextButton(onClick={dismiss()}) { Text("Close") } }
+    )
 }

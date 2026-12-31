@@ -84,7 +84,8 @@ fun UploadScreen(serverOk: Boolean?, onBell: () -> Unit, onGoRecord: () -> Unit,
                     Column {
                         SwitchRow("Upload on Wi-Fi only", "Uses unmetered networks for new uploads.", wifi) { wifi = it; Prefs.wifiOnly = it }
                         Spacer(Modifier.height(4.dp))
-                        Txt("Large videos are shrunk to 720p for upload. Your original stays on the phone.", RpT.bodySm, rp.onSurfaceVariant)
+                        ClipRetentionOption()
+                        Txt("Large videos may be reduced to 720p for upload. Imported originals outside RoadPulse stay unchanged.", RpT.bodySm, rp.onSurfaceVariant)
                         OutlinePill("Import dashcam video", { importing = true }, Modifier.fillMaxWidth(), icon = R.drawable.ic_download)
                     }
                 }
@@ -152,7 +153,9 @@ private fun RecCard(r: RecRow, onPlay: () -> Unit, onUpload: () -> Unit, onRetry
                 var marked by remember(r) { mutableStateOf(marker.exists()) }
                 var failed by remember { mutableStateOf(false) }
                 TextAction(if (marked) "Unprotect" else "Protect", {
-                    failed = !runCatching { if (marked) marker.delete() else marker.createNewFile() }.getOrDefault(false)
+                    failed = !runCatching { synchronized(ClipRetention) {
+                        if (marked) marker.delete() else r.trip.video.isFile && marker.createNewFile()
+                    } }.getOrDefault(false)
                     marked = marker.exists()
                 })
                 if (failed) Txt("Change failed", RpT.labelSm, rp.error)
@@ -389,8 +392,7 @@ fun TripsScreen(serverOk: Boolean?, onBell: () -> Unit, onOpenTrip: (Int) -> Uni
                             TextAction("Sign out", { Session.signOut() }, icon = R.drawable.ic_logout, color = rp.error)
                         }
                         PrivacyActions()
-                        Txt("Appearance", RpT.labelMd, rp.onSurfaceVariant)
-                        ChipRow { listOf("System", "Light", "Dark").forEachIndexed { i, n -> Chip(n, theme == i, { onTheme(i) }) } }
+                        AppearanceOptions(theme, onTheme)
                         Txt("RoadPulse ${AppConfig.VERSION_LABEL}", RpT.labelSm, rp.onSurfaceVariant)
                     }
                 }
@@ -436,4 +438,28 @@ internal fun TripCard(t: Api.Trip, showUser: Boolean, onClick: () -> Unit) {
             Txt("%.1f km · %s".format(t.km, Fmt.dateShort((t.createdAt * 1000).toLong())), RpT.bodySm, rp.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+internal fun ClipRetentionOption() {
+    val owner = tripOwner(Session.token) ?: return
+    var enabled by remember(owner) { mutableStateOf(Prefs.deleteUploaded(owner)) }
+    var confirm by remember(owner) { mutableStateOf(false) }
+    fun update(value: Boolean) {
+        synchronized(ClipRetention) { Prefs.setDeleteUploaded(owner, value) }
+        enabled = value
+        confirm = false
+    }
+    SwitchRow("Delete phone copy after upload",
+        if (enabled) "New uploads are removed locally after successful analysis. Protected clips stay."
+        else "Keep uploads on this phone, subject to the dashcam storage limit.", enabled) {
+        if (it) confirm = true else update(false)
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Remove uploaded clips from this phone?") },
+        text = { Text("For newly queued uploads, RoadPulse will delete its local video, GPS and bump files after analysis succeeds. Protected clips and failed uploads stay. Azure trip results remain. Masked playback may still be processing or unavailable.") },
+        confirmButton = { TextButton(onClick = { update(true) }) { Text("Enable deletion") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep copies") } }
+    )
 }

@@ -38,7 +38,7 @@ def check(args):
     print("Signed and aligned:", expected, digest, flush=True)
 
     def adb(*cmd):
-        return run(args.sdk / "platform-tools/adb.exe", "-s", args.serial, *cmd)
+        return run(args.sdk / "platform-tools/adb.exe", "-s", args.serial, *cmd, timeout=240 if cmd[0]=="install" else 90)
 
     if not args.serial.startswith("emulator-") or adb("emu", "avd", "name").splitlines()[0] != args.avd:
         raise ValueError("Use the named disposable emulator")
@@ -48,7 +48,7 @@ def check(args):
         raise RuntimeError("Use a fresh emulator with no RoadPulse installation or stored package data")
     adb("shell", "input", "keyevent", "82")
     print("No previous installation. Installing this APK alone.", flush=True)
-    if "Success" not in adb("install", str(apk)):
+    if "Success" not in adb("install", "--no-streaming", str(apk)):
         raise RuntimeError("Installation failed")
     try:
         paths = adb("shell", "pm", "path", PACKAGE).splitlines()

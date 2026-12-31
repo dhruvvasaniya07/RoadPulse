@@ -1,10 +1,10 @@
 # RoadPulse
 
-## RoadPulse v2.3 Build 26
+## RoadPulse v2.3 Build 27
 
-**[Download RoadPulse v2.3 Build 26 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build26/RoadPulse_v2.3_user_build26.apk)** · [Release notes and checksum](https://github.com/dhruvvasaniya07/RoadPulse/releases/latest)
+**[Download RoadPulse v2.3 Build 27 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build27/RoadPulse_v2.3_user_build27.apk)** · [Release notes and checksum](https://github.com/dhruvvasaniya07/RoadPulse/releases/latest)
 
-[Build 26 changes and verification](BUILD_26.md) cover the startup checklist, replayable tutorial and always-on dashcam storage. See the [Build 25 pilot](BUILD_25.md) for route guidance changes.
+[Build 27 changes and verification](BUILD_27.md) cover navigation categories, independent IMU calibration, Record appearance and optional local cleanup. See [Build 26](BUILD_26.md) for the startup checklist and tutorial. See the [Build 25 pilot](BUILD_25.md) for route guidance changes.
 
 **Road health monitoring and pothole detection for Android**
 
@@ -15,7 +15,7 @@ RoadPulse is an engineering prototype that helps drivers record road conditions,
 Android 8.0 or newer. Signed driver APK (14.2 MiB). SHA-256:
 
 ```text
-1857544f003ab32538d37cf9268d1522ddac60bd6f2852621756f07e8cb4bedf
+17f95b2768f64ce685dbddb3a9e4d88eaddd3675d8023179c1cb2bf45f462051
 ```
 
 1. Download the APK above and verify the checksum.
@@ -23,7 +23,7 @@ Android 8.0 or newer. Signed driver APK (14.2 MiB). SHA-256:
 3. Keep your existing installation for an in-place upgrade. Back up important recordings before updating.
 4. Review privacy and automatic upload settings before recording.
 
-Build 26 passed clean launches and upgrades from Build 25 on an Android API 36 emulator. Real-road alert accuracy remains unverified.
+Build 27 passed clean launches and upgrades from Build 26 on an Android API 36 emulator. Real-road alert accuracy remains unverified.
 
 ## What RoadPulse does
 
@@ -61,11 +61,11 @@ The Android client uses Kotlin, Jetpack Compose, CameraX and WorkManager. The ch
 
 | Source | Purpose |
 | --- | --- |
-| [Driver build 26 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
+| [Driver build 27 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
 | [v2.3.0 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3.0) | Historical source from build 8. For build 11 use the [build 11 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3-build11). |
 | [`master`](https://github.com/dhruvvasaniya07/RoadPulse/tree/master) | Latest published driver source and documentation. |
 
-The build 26 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
+The build 27 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
 
 For earlier source and deployment work, consult the branch-specific documents:
 

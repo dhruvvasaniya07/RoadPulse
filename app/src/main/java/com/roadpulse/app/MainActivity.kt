@@ -82,9 +82,8 @@ private fun Shell(appDark: Boolean, themeMode: Int, onTheme: (Int) -> Unit) {
         when { map != null -> map = null; detailId != null -> detailId = null; else -> tab = 0 }
     }
 
-    val chromeDark = appDark || (tab == 0 && map == null && detailId == null)      // the Record screen is dark by design
-    RoadPulseTheme(chromeDark) {
-        SystemBars(chromeDark)
+    RoadPulseTheme(appDark) {
+        SystemBars(appDark)
         Box(Modifier.fillMaxSize().background(rp.background)) {
             val m = map
             val d = detailId
@@ -94,7 +93,7 @@ private fun Shell(appDark: Boolean, themeMode: Int, onTheme: (Int) -> Unit) {
                 else -> Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f)) {
                         when (tab) {
-                            0 -> RecordScreen(serverOk, stats, { bell() }, { map = MapRequest("Community map", null) })
+                            0 -> RecordScreen(serverOk, stats, themeMode, onTheme, { bell() }, { map = MapRequest("Community map", null) })
                             1 -> UploadScreen(serverOk, { bell() }, { tab = 0 }, { detailId = it })
                             else -> TripsScreen(serverOk, { bell() }, { detailId = it }, { map = MapRequest("Community map", null) }, { tab = 0 }, { tab = 1 }, themeMode, onTheme)
                         }

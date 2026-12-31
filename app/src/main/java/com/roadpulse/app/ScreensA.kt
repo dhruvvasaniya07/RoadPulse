@@ -212,7 +212,7 @@ fun gpsLabel(acc: Float) = when { acc < 0 -> "Searching…"; acc <= 10f -> "Good
 
 // =====================================================================================================  RECORD
 @Composable
-fun RecordScreen(serverOk: Boolean?, stats: Api.Stats?, onBell: () -> Unit, onOpenMap: () -> Unit) {
+fun RecordScreen(serverOk: Boolean?, stats: Api.Stats?, theme: Int, onTheme: (Int) -> Unit, onBell: () -> Unit, onOpenMap: () -> Unit) {
     val ctx = LocalContext.current
     val owner = ctx as LifecycleOwner
     var granted by remember { mutableStateOf(hasRecordPerms(ctx)) }
@@ -245,7 +245,7 @@ fun RecordScreen(serverOk: Boolean?, stats: Api.Stats?, onBell: () -> Unit, onOp
                 if (Build.VERSION.SDK_INT >= 33) p.add(Manifest.permission.POST_NOTIFICATIONS)
                 launcher.launch(p.toTypedArray())
             }
-            else -> Preparation(stats, onOpenMap, notif) {
+            else -> Preparation(stats, onOpenMap, theme, onTheme, notif) {
                 if (Build.VERSION.SDK_INT >= 33) launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             }
         }
@@ -292,7 +292,7 @@ private fun PermRow(icon: Int, label: String, ok: Boolean) {
 }
 
 @Composable
-private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean, askNotif: () -> Unit) {
+private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, theme: Int, onTheme: (Int) -> Unit, notif: Boolean, askNotif: () -> Unit) {
     val ctx = LocalContext.current
     val acc = rememberGpsAccuracy(true)
     var checks by remember { mutableStateOf(listOf(false, false, false, false)) }
@@ -368,16 +368,18 @@ private fun Preparation(stats: Api.Stats?, onOpenMap: () -> Unit, notif: Boolean
         Card1(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Txt("Recording options", RpT.titleMd)
-                Txt("Vehicle", RpT.labelMd, rp.onSurfaceVariant)
+                AppearanceOptions(theme, onTheme)
+                Txt("Vehicle for IMU calibration", RpT.labelMd, rp.onSurfaceVariant)
                 ChipRow { VehicleType.entries.forEach { v -> Chip(v.label, vehicle == v.id, { vehicle = v.id; Prefs.vehicle = v.id }) } }
-                Txt("The phone learns this vehicle's normal vibration for the first ${vt.calibrationSec} s above ${vt.minSpeedKmh.toInt()} km/h, then tags bumps.", RpT.bodySm, rp.onSurfaceVariant)
+                Txt("Independent of navigation. The phone learns this vehicle's normal vibration for the first ${vt.calibrationSec} s above ${vt.minSpeedKmh.toInt()} km/h, then tags bumps.", RpT.bodySm, rp.onSurfaceVariant)
                 Field("Vehicle name (optional)", vname, { vname = it; Prefs.vehicleName = it })
                 Txt("Length of each part", RpT.labelMd, rp.onSurfaceVariant)
                 ChipRow { listOf(1, 2, 5).forEach { m -> Chip("$m min", seg == m, { seg = m; Prefs.segmentMinutes = m }) } }
                 Tag("Dashcam always on", rp.secondaryContainer, rp.onSecondaryContainer, R.drawable.ic_videocam)
-                Txt("Start manually. Clips stay on this phone. The oldest unprotected non-bump clips are removed first at the limit.", RpT.bodySm, rp.onSurfaceVariant)
+                Txt("Start manually. Clips are saved locally. The oldest unprotected non-bump clips are removed first at the limit.", RpT.bodySm, rp.onSurfaceVariant)
                 ChipRow { listOf(2, 4, 8).forEach { gb -> Chip("$gb GB", cap == gb * 1024, { cap = gb * 1024; Prefs.storageCapMb = cap }) } }
                 SwitchRow("Upload automatically", "Queue bump clips only. Send other clips manually from Upload.", auto) { auto = it; Prefs.autoUpload = it }
+                ClipRetentionOption()
                 SwitchRow("Wi-Fi only", "Wait for Wi-Fi so mobile data is not used.", wifi) { wifi = it; Prefs.wifiOnly = it }
                 if (!notif && Build.VERSION.SDK_INT >= 33) TextAction("Allow notifications (recording and results)", askNotif, icon = R.drawable.ic_notifications)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(rp.outlineVariant))
@@ -462,4 +464,10 @@ private fun Tile(modifier: Modifier, icon: Int, label: String, value: String, su
             if (sub.isNotEmpty()) Txt(sub, RpT.labelSm, rp.onSurfaceVariant, maxLines = 2)
         }
     }
+}
+
+@Composable
+internal fun AppearanceOptions(theme: Int, onTheme: (Int) -> Unit) {
+    Txt("Appearance", RpT.labelMd, rp.onSurfaceVariant)
+    ChipRow { listOf("System", "Light", "Dark").forEachIndexed { i, n -> Chip(n, theme == i, { onTheme(i) }) } }
 }
