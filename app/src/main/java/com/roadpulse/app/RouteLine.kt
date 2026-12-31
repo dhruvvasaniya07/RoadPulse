@@ -34,9 +34,9 @@ internal class RouteLine(val path: List<NavPoint>) {
         return best
     }
 }
-internal fun ahead(fix: Match, hazards: List<Double>, speed: Double): Int? {
+internal fun ahead(fix: Match, hazards: List<Double>, speed: Double, lead:Int=8): Int? {
     if (fix.gap > 22 || speed < 1.5) return null
-    val limit = (speed*8).coerceIn(60.0,250.0)
+    val limit = (speed*lead).coerceIn(if(lead>11) 90.0 else 60.0,if(lead>11) 350.0 else 250.0)
     return hazards.firstOrNull { it-fix.along in 5.0..limit }?.let { (it-fix.along).roundToInt() }
 }
 
@@ -62,7 +62,7 @@ internal class RerouteGate {
 internal fun RouteLine.reportOffsets(points:List<NavPoint>) =
     points.mapNotNull { match(it).takeIf { m -> m.gap<=14 }?.along }.sorted()
 
-internal data class RouteScore(val reports:Int,val minutes:Int)
+internal data class RouteScore(val reports:Int,val minutes:Int,val risk:Double=0.0)
 internal fun bestChoice(scores:List<RouteScore>):Int =
     scores.indices.minWithOrNull(compareBy<Int>({scores[it].reports},{scores[it].minutes})) ?: 0
 

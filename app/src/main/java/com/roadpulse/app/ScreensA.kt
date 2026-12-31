@@ -432,7 +432,7 @@ private fun ActiveTrip() {
         if (RecState.batteryStart >= 0 && RecState.batteryNow >= 0) {
             Txt("Battery ${RecState.batteryStart}% → ${RecState.batteryNow}% since start", RpT.bodySm)
         }
-        SwitchRow("Wet road", "Check earlier video around sharp bumps for hidden damage", RecState.wetRoad) {
+        SwitchRow("Wet road", "Monsoon mode also gives earlier map alerts", RecState.wetRoad) {
             RecState.wetRoad = it
         }
         val acc = RecState.accuracyM

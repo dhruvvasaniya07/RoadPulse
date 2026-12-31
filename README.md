@@ -1,10 +1,10 @@
 # RoadPulse
 
-## RoadPulse v2.3 Build 19
+## RoadPulse v2.3 Build 20
 
-**[Download RoadPulse v2.3 Build 19 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build19/RoadPulse_v2.3_user_build19.apk)** · [Release notes and checksum](https://github.com/dhruvvasaniya07/RoadPulse/releases/latest)
+**[Download RoadPulse v2.3 Build 20 APK](https://github.com/dhruvvasaniya07/RoadPulse/releases/download/v2.3-build20/RoadPulse_v2.3_user_build20.apk)** · [Release notes and checksum](https://github.com/dhruvvasaniya07/RoadPulse/releases/latest)
 
-[Build 19 changes and verification](BUILD_19.md) cover arrival estimates, route comparison and testing.
+[Build 20 changes and verification](BUILD_20.md) cover the Road Health Index, vehicle profiles, Monsoon mode and repair reviews.
 
 **Road health monitoring and pothole detection for Android**
 
@@ -15,7 +15,7 @@ RoadPulse is an engineering prototype that helps drivers record road conditions,
 Android 8.0 or newer. Signed driver APK (14.1 MiB). SHA-256:
 
 ```text
-d9f2219ea09a54e279bf0a8eb3bd85af9a5e0f0d51efb1e58a3f5a7753bb10c7
+5a9c3eaa728e67ba6a4f857e9e52292fab27475c1533832daa619fcfb8bc1d5b
 ```
 
 1. Download the APK above and verify the checksum.
@@ -23,7 +23,7 @@ d9f2219ea09a54e279bf0a8eb3bd85af9a5e0f0d51efb1e58a3f5a7753bb10c7
 3. Keep your existing installation for an in-place upgrade. Back up important recordings before updating.
 4. Review privacy and automatic upload settings before recording.
 
-Build 19 passed in-place upgrades and map appearance checks on a Samsung phone. Clean launches passed on Android API 36. Real-road alert accuracy remains unverified.
+Build 20 passed clean launches and upgrades from build 20 on an Android API 36 emulator. Real-road alert accuracy remains unverified.
 
 ## What RoadPulse does
 
@@ -61,11 +61,11 @@ The Android client uses Kotlin, Jetpack Compose, CameraX and WorkManager. The ch
 
 | Source | Purpose |
 | --- | --- |
-| [Driver build 19 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
+| [Driver build 20 source](https://github.com/dhruvvasaniya07/RoadPulse/tree/release/v2.3) | Driver-only source distribution. The signed APK uses the driver variant of the shared build. |
 | [v2.3.0 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3.0) | Historical source from build 8. For build 11 use the [build 11 tag](https://github.com/dhruvvasaniya07/RoadPulse/tree/v2.3-build11). |
 | [`master`](https://github.com/dhruvvasaniya07/RoadPulse/tree/master) | Latest published driver source and documentation. |
 
-The build 19 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
+The build 20 driver source excludes the developer dashboard and on-device demo inference components. Its server directory is historical reference code and does not implement the current hosted retention service. Do not deploy it as a current backend without a separate review. Installing the APK does not upgrade the server.
 
 For earlier source and deployment work, consult the branch-specific documents:
 

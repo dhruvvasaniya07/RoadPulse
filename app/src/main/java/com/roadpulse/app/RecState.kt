@@ -34,7 +34,7 @@ object RecState {
     @Volatile var speedMs: Float = 0f
 
     fun reset(v: VehicleType) {
-        wetRoad = false
+        // Monsoon mode is shared with navigation until switched off or the app exits.
         batteryStart = -1
         batteryNow = -1
         elapsedSec = 0; fixes = 0; accuracyM = -1f; speedKmh = 0f; bumps = 0; part = 0

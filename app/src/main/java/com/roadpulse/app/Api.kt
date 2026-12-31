@@ -41,7 +41,7 @@ object Api {
     data class Impact(val time: String, val peak: Double, val speed: Double, val lat: Double?, val lon: Double?, val hint: String = "")
     data class TripDetail(val trip: Trip, val potholes: List<Pothole>, val impacts: List<Impact> = emptyList(), val analysis: String = "")
     data class CommunityPoint(val lat: Double, val lon: Double, val confidence: Double, val reports: Int, val imu: Boolean, val severity: Double,
-                           val confirmed: Boolean = false, val users: Int = 1, val radiusM: Double = 0.0, val locClass: String = "")
+                           val confirmed: Boolean = false, val users: Int = 1, val radiusM: Double = 0.0, val locClass: String = "", val observed:Long=0L)
     data class Stats(val myTrips: Int, val myKm: Double, val myPotholes: Int, val kmWeek: Double, val potholesWeek: Int,
                      val commPotholes: Int, val commTrips: Int, val commUsers: Int, val commKm: Double)
     data class Job(val status: String, val progress: Double, val found: Int, val tripId: Int?, val potholes: Int?, val error: String)
@@ -217,7 +217,7 @@ object Api {
         val arr = JSONArray(getJson("/api/community"))
         return List(arr.length()) { val o = arr.getJSONObject(it)
             CommunityPoint(o.getDouble("lat"), o.getDouble("lon"), o.optDouble("confidence"), o.optInt("reports", 1), o.optBoolean("imu"), o.optDouble("severity", 0.0),
-                o.optBoolean("confirmed"), o.optInt("users", 1), o.optDouble("radius_m", 0.0), o.optString("loc_class")) }
+                o.optBoolean("confirmed"), o.optInt("users", 1), o.optDouble("radius_m", 0.0), o.optString("loc_class"),o.optLong("last_seen")) }
     }
 
     fun stats(): Stats {

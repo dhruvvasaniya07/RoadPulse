@@ -194,7 +194,7 @@ private fun Mini(modifier: Modifier, label: String, value: String) {
 }
 
 // =====================================================================================================  MAP
-class MapPt(val lat: Double, val lon: Double, val kind: Int, val title: String, val snippet: String, val radiusM: Double = 0.0)   // kind 0 normal, 1 nearby bumps, 2 hot spot
+class MapPt(val lat: Double, val lon: Double, val kind: Int, val title: String, val snippet: String, val radiusM: Double = 0.0, val evidence:RoadEvidence=RoadEvidence(false,false,-1.0))   // kind 0 normal, 1 nearby bumps, 2 hot spot
 class MapRequest(val title: String, val points: List<MapPt>?)                                           // points == null: load the community map
 
 @Composable
@@ -227,7 +227,8 @@ fun MapScreen(req: MapRequest, serverOk: Boolean?, onBell: () -> Unit, onBack: (
                         MapPt(it.lat, it.lon, if (it.confirmed) 2 else if (it.imu || it.reports >= 2) 1 else 0,
                             if (it.confirmed) "Confirmed by ${it.users} vehicles" else "${it.reports} report${if (it.reports == 1) "" else "s"} · not yet confirmed",
                             "Confidence ${(it.confidence * 100).toInt()}%" + (if (it.imu) " · nearby bump" else "") +
-                                (if (it.locClass.isNotBlank()) " · " + locLabel(it.locClass, it.radiusM) else ""), it.radiusM)
+                                (if (it.locClass.isNotBlank()) " · " + locLabel(it.locClass, it.radiusM) else ""), it.radiusM,
+                            RoadEvidence(it.confirmed,it.imu,if(it.observed>0) ((System.currentTimeMillis()/1000-it.observed)/86400.0).coerceAtLeast(0.0) else -1.0))
                     }
                 }
             } catch (e: Exception) { err = friendlyError(e); points = emptyList() }
